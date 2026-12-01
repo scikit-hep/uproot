@@ -54,7 +54,8 @@ def _write_and_read(tmp_path, obj, name="p"):
     filepath = os.path.join(tmp_path, f"{name}.root")
     with uproot.recreate(filepath) as f:
         f[name] = obj
-    return uproot.open(filepath)[name]
+    with uproot.open(filepath) as f:
+        return f[name]
 
 
 def _root_write_and_read(ROOT, tmp_path, obj):
@@ -62,7 +63,8 @@ def _root_write_and_read(ROOT, tmp_path, obj):
     f = ROOT.TFile(filepath, "RECREATE")
     obj.Write()
     f.Close()
-    return uproot.open(filepath)[obj.GetName()]
+    with uproot.open(filepath) as f:
+        return f[obj.GetName()]
 
 
 def _root_read(ROOT, tmp_path, obj, name):
@@ -114,12 +116,15 @@ def test_axes(tmp_path, name, storage):
         assert len(p.member("fBinSumw2")) == 0
         assert p.member("fEntries") == len(index)
     else:
-        assert len(p.member("fBinSumw2")) == n + 2
+        expected = np.zeros(n + 2)
+        np.add.at(expected, index + 1, w**2)
+        assert np.asarray(p.member("fBinSumw2")) == pytest.approx(expected)
         assert p.member("fEntries") == pytest.approx(w.sum())
 
     inside = (index >= 0) & (index < n)
     for member, values in [
         ("fTsumw", w),
+        ("fTsumw2", w**2),
         ("fTsumwx", w * x),
         ("fTsumwx2", w * x**2),
         ("fTsumwy", w * y),
@@ -396,18 +401,21 @@ def test_weighted_empty_bins_pyroot(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("storage", "weights", "warning"),
+    ("storage", "samples", "weights", "warning"),
     [
         # boost-histogram's mean is undefined in a bin whose weights sum to zero
-        ("WeightedMean", [1.0, -1.0], "weights that sum to zero"),
+        ("WeightedMean", [1.0, 3.0], [1.0, -1.0], "weights that sum to zero"),
         # and stays so after more fills
-        ("WeightedMean", [1.0, -1.0, 1.0], "undefined"),
-        ("Mean", [0.0, 1.0], "undefined"),
+        ("WeightedMean", [1.0, 3.0, 2.0], [1.0, -1.0, 1.0], "summed to zero"),
+        ("Mean", [1.0, 3.0], [0.0, 1.0], "summed to zero"),
+        # or after filling with NaN or infinity
+        ("Mean", [np.nan], [1.0], "filling with NaN"),
+        ("WeightedMean", [np.inf], [1.0], "filling with NaN or infinite"),
     ],
 )
-def test_undefined_mean(tmp_path, storage, weights, warning):
+def test_undefined_mean(tmp_path, storage, samples, weights, warning):
     h = hist.Hist(hist.axis.Regular(2, 0, 2), storage=getattr(hist.storage, storage)())
-    h.fill([0.5] * len(weights), sample=[1.0, 3.0, 2.0][: len(weights)], weight=weights)
+    h.fill([0.5] * len(weights), sample=samples, weight=weights)
     h.fill([1.5], sample=[2.0])
     assert not np.isfinite(h.view()["value"][0])
 
@@ -419,6 +427,16 @@ def test_undefined_mean(tmp_path, storage, weights, warning):
     assert np.asarray(p.member("fBinEntries")).tolist() == [0, 0, 1, 0]
     assert np.isfinite(p.member("fSumw2")).all()
     assert (p.member("fTsumwy"), p.member("fTsumwy2")) == (2, 4)
+
+
+def test_infinite_means(tmp_path):
+    # +inf and -inf means, in bins whose weights sum to zero
+    h = hist.Hist(hist.axis.Regular(2, 0, 2), storage=hist.storage.WeightedMean())
+    h.fill([0.5, 0.5, 1.5, 1.5], sample=[10, 20, 20, 10], weight=[1, -1, 1, -1])
+    assert h.values().tolist() == [-np.inf, np.inf]
+    with pytest.warns(UserWarning, match="weights that sum to zero"):
+        p = _write_and_read(tmp_path, h)
+    assert p.values(flow=True).tolist() == [0, 0, 0, 0]
 
 
 def test_zero_sum_of_weights_from_root(tmp_path):

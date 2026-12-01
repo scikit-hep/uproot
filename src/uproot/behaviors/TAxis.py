@@ -68,11 +68,10 @@ class TAxis:
         out = [None] * fNbins
         any_bin_numbers = False
         for label in fLabels:
-            bin_number = label.member("@fUniqueID", none_if_missing=True)
-            if bin_number is not None and 1 <= bin_number <= fNbins:
-                any_bin_numbers = True
-                if out[bin_number - 1] is None:
-                    out[bin_number - 1] = str(label)
+            bin_number = label.member("@fUniqueID", none_if_missing=True) or 0
+            any_bin_numbers = any_bin_numbers or bin_number != 0
+            if 1 <= bin_number <= fNbins and out[bin_number - 1] is None:
+                out[bin_number - 1] = str(label)
 
         if all(x is not None for x in out):
             return out

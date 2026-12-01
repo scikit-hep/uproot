@@ -76,49 +76,56 @@ def _values_1d(fBinEntries, root_cont):
 
 
 def _error_mode_str(error_mode):
-    if isinstance(error_mode, str):
-        # like ROOT's error options, case-insensitive
-        error_mode = error_mode.lower()
-    if error_mode is None or error_mode == _kERRORMEAN or error_mode == "":
-        return ""
-    elif error_mode == _kERRORSPREAD or error_mode == "s":
-        return "S"
-    elif error_mode == _kERRORSPREADI or error_mode == "i":
-        return "I"
-    elif error_mode == _kERRORSPREADG or error_mode == "g":
-        return "G"
-    else:
-        return "_"
+    return ["", "S", "I", "G"][_error_mode_int(error_mode)]
+
+
+_error_modes = {
+    None: _kERRORMEAN,
+    "": _kERRORMEAN,
+    "s": _kERRORSPREAD,
+    "i": _kERRORSPREADI,
+    "g": _kERRORSPREADG,
+}
 
 
 def _error_mode_int(error_mode):
-    if isinstance(error_mode, str):
-        # like ROOT's error options, case-insensitive
-        error_mode = error_mode.lower()
-    if error_mode is None or error_mode == _kERRORMEAN or error_mode == "":
-        return _kERRORMEAN
-    elif error_mode == _kERRORSPREAD or error_mode == "s":
-        return _kERRORSPREAD
-    elif error_mode == _kERRORSPREADI or error_mode == "i":
-        return _kERRORSPREADI
-    elif error_mode == _kERRORSPREADG or error_mode == "g":
-        return _kERRORSPREADG
-    else:
-        raise ValueError(
-            "error_mode must be None/0/'' for error-on-mean,\n"
-            "                        1/'s' for spread (variance),\n"
-            "                        2/'i' for integer spread (using sqrt(12)),\n"
-            "                     or 3/'g' for Gaussian spread\n"
-            "                    not "
-            + repr(error_mode)
-            + "\nsee https://root.cern.ch/doc/master/classTProfile.html"
-        )
+    # like ROOT's error options, case-insensitive (fErrorMode is an int)
+    if error_mode is None or isinstance(error_mode, str):
+        out = _error_modes.get(error_mode if error_mode is None else error_mode.lower())
+        if out is not None:
+            return out
+    elif (
+        isinstance(error_mode, (int, numpy.integer))
+        and not isinstance(error_mode, bool)
+        and _kERRORMEAN <= error_mode <= _kERRORSPREADG
+    ):
+        return int(error_mode)
+    raise ValueError(
+        "error_mode must be 0/'' for error on the mean,\n"
+        "                   1/'s' for spread (variance),\n"
+        "                   2/'i' for integer spread (using sqrt(12)),\n"
+        "                or 3/'g' for Gaussian spread\n"
+        "                not "
+        + repr(error_mode)
+        + "\nsee https://root.cern.ch/doc/master/classTProfile.html"
+    )
 
 
 # closely follows the ROOT function, using the same names (with 'root_' prepended)
 # https://github.com/root-project/root/blob/ffc7c588ac91aca30e75d356ea971129ee6a836a/hist/hist/src/TProfileHelper.h#L660-L721
 def _values_errors_1d(error_mode, fBinEntries, root_cont, fSumw2, fNcells, fBinSumw2):
     error_mode = _error_mode_int(error_mode)
+    # NaN or infinite errors where ROOT's are, e.g. for a negative sum of weights
+    # (or one set with SetBinEntries) or zero effective entries
+    with numpy.errstate(invalid="ignore", divide="ignore"):
+        return _values_errors_1d_impl(
+            error_mode, fBinEntries, root_cont, fSumw2, fNcells, fBinSumw2
+        )
+
+
+def _values_errors_1d_impl(
+    error_mode, fBinEntries, root_cont, fSumw2, fNcells, fBinSumw2
+):
 
     root_sum = fBinEntries
     root_sum = numpy.asarray(root_sum, dtype=numpy.float64)
@@ -129,9 +136,7 @@ def _values_errors_1d(error_mode, fBinEntries, root_cont, fSumw2, fNcells, fBinS
 
     if error_mode == _kERRORSPREADG:
         out = numpy.zeros(len(root_cont), dtype=numpy.float64)
-        # NaN for a negative sum of weights, as in ROOT
-        with numpy.errstate(invalid="ignore"):
-            out[nonzero] = 1.0 / numpy.sqrt(root_sum[nonzero])
+        out[nonzero] = 1.0 / numpy.sqrt(root_sum[nonzero])
         return root_contsum, out
 
     root_err2 = fSumw2
@@ -430,8 +435,32 @@ class TProfile(Profile):
             self._fBinSumw2(), dtype=numpy.float64
         )
         raw_values = numpy.asarray(self._bases[0]._bases[-1], dtype=numpy.float64)
-        fSumw2_member = self.member("fSumw2", none_if_missing=True)
-        fNcells = self.member("fNcells")
+        fSumw2 = self.member("fSumw2", none_if_missing=True)
+        if fSumw2 is None or len(fSumw2) != len(raw_values):
+            fSumw2 = numpy.array([], dtype=numpy.float64)
+        else:
+            fSumw2 = numpy.asarray(fSumw2, dtype=numpy.float64)
+        counts = self.counts(flow=True)
+
+        fXaxis = self.member("fXaxis")
+        if fXaxis.traits.discrete:
+            # ROOT's categorical axes (with fLabels) always have an underflow bin (bin 0).
+            # boost-histogram's Category axes do not have underflow.
+            # We slice off the first ROOT bin (underflow) to align with boost-histogram.
+            # (fSumw2 and fBinSumw2 may be empty)
+            per_bin = [
+                sum_of_bin_weights,
+                sum_of_bin_weights_squared,
+                raw_values,
+                fSumw2,
+            ]
+            uproot.behaviors.TH1._warn_category_underflow(
+                fXaxis, any(numpy.any(x[:1] != 0) for x in per_bin)
+            )
+            sum_of_bin_weights, sum_of_bin_weights_squared, raw_values, fSumw2 = (
+                x[1:] for x in per_bin
+            )
+            counts = counts[1:]
 
         # Compute mean = sum(y) / count (ROOT TProfile stores sum(y) in the TArray)
         nonzero = sum_of_bin_weights != 0
@@ -450,18 +479,14 @@ class TProfile(Profile):
         # bin errors but does not change the underlying data. boost-hostogram's
         # storage has a fixed meaning for _sum_of_weighted_deltas_squared,
         # so we can't change it based on fErrorMode.
-        if fSumw2_member is not None:
-            fSumw2 = numpy.asarray(fSumw2_member, dtype=numpy.float64)
-        else:
-            fSumw2 = numpy.array([], dtype=numpy.float64)
-        if len(fSumw2) == fNcells:
+        if len(fSumw2) == len(raw_values):
             # This can be legitimately negative with negative weights (ROOT takes
             # its absolute value when computing errors), so only clamp round-off,
             # which grows with the number of fills that ROOT summed into fSumw2
             # (estimated by the effective number of entries).
             sum_sq_dev = fSumw2 - sum_of_bin_weights * mean_values**2
             tolerance = numpy.maximum(
-                1e-10, 4 * numpy.finfo(numpy.float64).eps * self.counts(flow=True)
+                1e-10, 4 * numpy.finfo(numpy.float64).eps * counts
             )
             sum_sq_dev[(sum_sq_dev < 0) & (-sum_sq_dev <= tolerance * abs(fSumw2))] = 0
         else:
@@ -472,23 +497,10 @@ class TProfile(Profile):
         else:
             storage = boost_histogram.storage.Mean()
 
-        xaxis = uproot.behaviors.TH1._boost_axis(self.member("fXaxis"), axis_metadata)
+        xaxis = uproot.behaviors.TH1._boost_axis(fXaxis, axis_metadata)
         out = boost_histogram.Histogram(xaxis, storage=storage)
         for k, v in metadata.items():
             setattr(out, k, self.member(v))
-
-        if self.member("fXaxis").traits.discrete:
-            # ROOT's categorical axes (with fLabels) always have an underflow bin (bin 0).
-            # boost-histogram's Category axes do not have underflow.
-            # We slice off the first ROOT bin (underflow) to align with boost-histogram.
-            uproot.behaviors.TH1._warn_category_underflow(
-                self.member("fXaxis"),
-                sum_of_bin_weights[0] != 0 or raw_values[0] != 0,
-            )
-            mean_values = mean_values[1:]
-            sum_sq_dev = sum_sq_dev[1:]
-            sum_of_bin_weights = sum_of_bin_weights[1:]
-            sum_of_bin_weights_squared = sum_of_bin_weights_squared[1:]
 
         if numpy.any(sum_sq_dev < 0):
             # kept as they are, so that writing back to ROOT gives the same sums
@@ -512,7 +524,6 @@ class TProfile(Profile):
         # valid for these bins, so the metadata also has a fingerprint of the
         # bins (see _bins_fingerprint), which the writer compares to check that
         # they haven't changed.
-        fXaxis = self.member("fXaxis")
         if fXaxis.traits.discrete:
             # the underflow was dropped above
             sum_of_noflow_weights = sum_of_bin_weights[:-1]
@@ -532,11 +543,10 @@ class TProfile(Profile):
             out.metadata["fTsumw"] = fTsumw
             out.metadata["fTsumw2"] = self.member("fTsumw2")
             # The x sums are in the axis's coordinates, which a labeled axis keeps
-            # only if it spans [0, nbins], since boost-histogram's categories are
-            # written back as bins 0, 1, ...
-            if not fXaxis.traits.discrete or (
-                fXaxis.member("fXmin") == 0
-                and fXaxis.member("fXmax") == fXaxis.member("fNbins")
+            # only if its edges are 0, 1, ..., nbins, since boost-histogram's
+            # categories are written back as bins 0, 1, ...
+            if not fXaxis.traits.discrete or numpy.array_equal(
+                fXaxis.edges(), numpy.arange(len(fXaxis) + 1)
             ):
                 out.metadata["fTsumwx"] = self.member("fTsumwx")
                 out.metadata["fTsumwx2"] = self.member("fTsumwx2")

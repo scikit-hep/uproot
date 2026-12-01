@@ -254,7 +254,9 @@ def to_writable(obj):
             fSumw2 = fSumw2.T.reshape(-1)
 
         # ROOT has fEntries = sum *without* weights, *with* flow bins
-        fEntries = data.sum()
+        # (profiles' fEntries is computed below, and their means can be +-inf)
+        if obj.kind == "COUNT":
+            fEntries = data.sum()
 
         # the edges and labels of each axis, computed once
         axis_info = [_axis_edges_and_labels(axis, boost_histogram) for axis in obj.axes]
@@ -304,7 +306,9 @@ def to_writable(obj):
                         fBinEntries=obj.member("fBinEntries"),
                         fBinSumw2=fBinSumw2,
                         fXaxis=axes[0],
-                        fErrorMode=obj.member("fErrorMode"),
+                        fErrorMode=uproot.behaviors.TProfile._error_mode_int(
+                            obj.member("fErrorMode", none_if_missing=True)
+                        ),
                     )
 
                 # kind == "MEAN" means Mean or WeightedMean storage
@@ -351,10 +355,11 @@ def to_writable(obj):
                 )
                 if numpy.any(lost):
                     uproot._util.warn_outside_uproot(
-                        "some bins have an undefined (NaN) mean although their "
-                        "weights don't sum to zero, because boost-histogram's mean "
-                        "stays undefined after a bin's weights have summed to zero; "
-                        "their contents are lost, so they are written as empty",
+                        "some bins have an undefined (NaN or infinite) mean although "
+                        "their weights don't sum to zero (boost-histogram's mean stays "
+                        "undefined after a bin's weights have summed to zero, or after "
+                        "filling with NaN or infinite values); their contents are "
+                        "lost, so they are written as empty",
                     )
                     _sumw = numpy.where(lost, 0.0, _sumw)
                     if _sumw2 is not None:

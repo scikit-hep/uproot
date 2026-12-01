@@ -26,13 +26,19 @@ def _boost_axis(axis, metadata):
     if labels is None and fLabels is not None and len(fLabels) > 0:
         # e.g. ROOT extends a labeled axis by doubling its bins when it's filled
         # with a new label, leaving the added bins unlabeled
-        # bins labeled by bin number (more than one label can have the same one)
-        bin_numbers = {x.member("@fUniqueID", none_if_missing=True) for x in fLabels}
-        num_labeled = len(bin_numbers & set(range(1, fNbins + 1))) or len(fLabels)
+        bin_numbers = {
+            x.member("@fUniqueID", none_if_missing=True) or 0 for x in fLabels
+        }
+        if bin_numbers == {0}:
+            # (if there were as many as bins, they would be taken in order)
+            has_labels = f"{len(fLabels)} labels without bin numbers for its"
+        else:
+            # more than one label can have the same bin number
+            num_labeled = sum(1 <= x <= fNbins for x in bin_numbers)
+            has_labels = f"labels for only {num_labeled} of its"
         uproot._util.warn_outside_uproot(
-            f"axis {axis.member('fName')!r} has labels for only {num_labeled} "
-            f"of its {fNbins} bins, so it is converted to a numerical axis and "
-            "its labels are dropped",
+            f"axis {axis.member('fName')!r} has {has_labels} {fNbins} bins, so it "
+            "is converted to a numerical axis and its labels are dropped",
         )
 
     if labels is not None:

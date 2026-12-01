@@ -1,6 +1,7 @@
 # BSD 3-Clause License; see https://github.com/scikit-hep/uproot/blob/main/LICENSE
 
 import os
+import re
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ import uproot
 from uproot.writing.identify import to_TAxis, to_TProfile
 
 
-def _profile(error_mode=0, fBinEntries=(0.0, 2.0, 2.0, 0.0)):
+def _profile(error_mode=0, fBinEntries=(0.0, 2.0, 2.0, 0.0), fBinSumw2=()):
     # bin 1: y = {1, 3}; bin 2: y = {3, 3}
     return to_TProfile(
         fName="p",
@@ -25,7 +26,7 @@ def _profile(error_mode=0, fBinEntries=(0.0, 2.0, 2.0, 0.0)):
         fTsumwy2=28.0,
         fSumw2=np.array([0.0, 10.0, 18.0, 0.0], np.float64),
         fBinEntries=np.array(fBinEntries, np.float64),
-        fBinSumw2=np.array([], np.float64),
+        fBinSumw2=np.array(fBinSumw2, np.float64),
         fXaxis=to_TAxis(fName="xaxis", fTitle="", fNbins=2, fXmin=0, fXmax=2),
         fErrorMode=error_mode,
     )
@@ -35,7 +36,8 @@ def _write_and_read(tmp_path, obj):
     filepath = os.path.join(tmp_path, "test.root")
     with uproot.recreate(filepath) as f:
         f["p"] = obj
-    return uproot.open(filepath)["p"]
+    with uproot.open(filepath) as f:
+        return f["p"]
 
 
 def _key(f, classname):
@@ -49,28 +51,57 @@ FILES = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("error_mode", "names", "expected"),
-    [
-        (0, ["", 0, None], [1 / np.sqrt(2), 0]),
-        # like ROOT's error options, case-insensitive
-        (1, ["s", "S", 1], [1, 0]),
-        (2, ["i", "I", 2], [1 / np.sqrt(2), 1 / np.sqrt(12 * 2)]),
-        (3, ["g", "G", 3], [1 / np.sqrt(2), 1 / np.sqrt(2)]),
-    ],
-)
-def test_error_mode(tmp_path, error_mode, names, expected):
+# the names of each error mode (like ROOT's error options, case-insensitive)
+# and its errors for _profile()
+ERROR_MODES = [
+    (["", 0, np.int32(0)], [1 / np.sqrt(2), 0]),
+    (["s", "S", 1], [1, 0]),
+    (["i", "I", 2], [1 / np.sqrt(2), 1 / np.sqrt(12 * 2)]),
+    (["g", "G", 3], [1 / np.sqrt(2), 1 / np.sqrt(2)]),
+]
+
+
+@pytest.mark.parametrize("error_mode", [0, 1, 2, 3])
+def test_error_mode(tmp_path, error_mode):
     p = _write_and_read(tmp_path, _profile(error_mode))
 
     # the default follows the profile's fErrorMode, like ROOT's GetBinError
+    expected = ERROR_MODES[error_mode][1]
     assert p.errors() == pytest.approx(expected)
+    assert p.errors(error_mode=None) == pytest.approx(expected)
     assert p.variances() == pytest.approx(np.square(expected))
-    for name in names:
-        assert p.errors(error_mode=name) == pytest.approx(expected)
-        assert p.errors(flow=True, error_mode=name)[1:-1] == pytest.approx(expected)
+    # and any error mode can be asked for
+    for names, expected in ERROR_MODES:
+        for name in names:
+            assert p.errors(error_mode=name) == pytest.approx(expected)
+            assert p.errors(flow=True, error_mode=name)[1:-1] == pytest.approx(expected)
 
-    with pytest.raises(ValueError, match="error_mode must be"):
-        p.errors(error_mode="x")
+    for invalid in ["x", "X", 4, -1, True, 1.0, [1]]:
+        with pytest.raises(ValueError, match=re.escape(f"not {invalid!r}")):
+            p.errors(error_mode=invalid)
+
+
+@pytest.mark.parametrize(
+    ("fBinEntries", "fBinSumw2", "expected"),
+    [
+        # a negative sum of weights (from SetBinEntries) without fBinSumw2, or
+        # zero effective entries, give NaN or infinite errors, as in ROOT
+        (
+            (0, -2, 2, 0),
+            (),
+            [[np.nan, 0], [3, 0], [np.nan, 1 / 24**0.5], [np.nan, 0.5**0.5]],
+        ),
+        (
+            (0, 2, 2, 0),
+            (0, 0, 2, 0),
+            [[np.inf, 0], [1, 0], [np.inf, 1 / 24**0.5], [0.5**0.5] * 2],
+        ),
+    ],
+)
+def test_undefined_errors(tmp_path, fBinEntries, fBinSumw2, expected):
+    p = _write_and_read(tmp_path, _profile(0, fBinEntries, fBinSumw2))
+    for error_mode, errors in enumerate(expected):
+        assert p.errors(error_mode=error_mode) == pytest.approx(errors, nan_ok=True)
 
 
 @pytest.mark.parametrize("weights", ["unweighted", "weighted", "negative"])
@@ -127,7 +158,7 @@ def test_equality(tmp_path):
         key = _key(f, "TProfile2D")
         assert f[key] == f[key]
 
-    # option "g" gives NaN errors for a negative sum of weights, as in ROOT
+    # even with NaN errors (option "g" with a negative sum of weights)
     p = _write_and_read(tmp_path, _profile(3, fBinEntries=(0.0, -2.0, 2.0, 0.0)))
     assert np.isnan(p.errors()[0])
     assert p == p
@@ -149,6 +180,7 @@ def test_missing_fBinSumw2(filename, classname):
     with uproot.open(filepath, object_cache=None) as f:
         p = f[key]
         del p._members["fBinSumw2"]
+        assert not p.weighted
 
         assert p.counts(flow=True).reshape(-1, order="F") == pytest.approx(
             expected_counts

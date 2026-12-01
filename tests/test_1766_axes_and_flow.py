@@ -19,14 +19,20 @@ hist = pytest.importorskip("hist")
 ABC = [(1, "a"), (2, "b"), (3, "c")]
 
 
-def _axis(nbins, labels):
+def _axis(nbins, labels, fXmax=None, fXbins=None):
     # labels: list of (bin number, label) in the order they were set,
     # as ROOT's TAxis::SetBinLabel stores them
     fLabels = to_THashList([to_TObjString(label) for _, label in labels])
     for (bin_number, _), label in zip(labels, fLabels):
         label._bases[0]._members["@fUniqueID"] = bin_number
     return to_TAxis(
-        fName="xaxis", fTitle="", fNbins=nbins, fXmin=0, fXmax=nbins, fLabels=fLabels
+        fName="xaxis",
+        fTitle="",
+        fNbins=nbins,
+        fXmin=0,
+        fXmax=nbins if fXmax is None else fXmax,
+        fXbins=np.array([] if fXbins is None else fXbins, np.float64),
+        fLabels=fLabels,
     )
 
 
@@ -45,9 +51,9 @@ def _th1(nbins, labels, data):
     )
 
 
-def _tprofile(nbins, labels, data):
+def _tprofile(nbins, labels, data, entries=None, fBinSumw2=(), **axis):
     data = np.array(data, np.float64)
-    entries = (data != 0).astype(np.float64)
+    entries = np.array((data != 0) if entries is None else entries, np.float64)
     return to_TProfile(
         fName="p",
         fTitle="",
@@ -61,8 +67,8 @@ def _tprofile(nbins, labels, data):
         fTsumwy2=(data**2).sum(),
         fSumw2=data**2,
         fBinEntries=entries,
-        fBinSumw2=np.array([], np.float64),
-        fXaxis=_axis(nbins, labels),
+        fBinSumw2=np.array(fBinSumw2, np.float64),
+        fXaxis=_axis(nbins, labels, **axis),
     )
 
 
@@ -70,7 +76,8 @@ def _write_and_read(tmp_path, obj):
     filepath = os.path.join(tmp_path, "test.root")
     with uproot.recreate(filepath) as f:
         f["h"] = obj
-    return uproot.open(filepath)["h"]
+    with uproot.open(filepath) as f:
+        return f["h"]
 
 
 @pytest.mark.parametrize("make", [_th1, _tprofile])
@@ -92,6 +99,7 @@ def test_labels(tmp_path, make, labels):
     assert axis.labels() == list(axis) == ["a", "b", "c"]
     assert axis[2] == "c"
     assert axis.traits.discrete
+    assert axis == _write_and_read(tmp_path, make(3, ABC, [0] * 5)).member("fXaxis")
 
     # the labels are cached, but callers get a copy
     axis.labels().append("d")
@@ -114,18 +122,36 @@ def test_labels(tmp_path, make, labels):
         # a label without a bin number is ignored, as in ROOT, rather than all of
         # them being taken in the order they were set
         [(3, "c"), (1, "a"), (0, "x")],
-        # with no bin numbers at all, fewer labels than bins
+        # bin numbers outside of the axis are ignored, too
+        [(5, "a"), (6, "b"), (7, "c"), (8, "d")],
+        # with no bin numbers at all, more or fewer labels than bins
         [(0, "a"), (0, "b")],
+        [(0, "a"), (0, "b"), (0, "c"), (0, "d"), (0, "e")],
     ],
-    ids=["fewer", "same-bin", "some-without-bin-numbers", "no-bin-numbers"],
+    ids=[
+        "fewer",
+        "same-bin",
+        "some-without-bin-numbers",
+        "out-of-range",
+        "no-bin-numbers-fewer",
+        "no-bin-numbers-more",
+    ],
 )
 def test_labels_incomplete(tmp_path, make, labels):
     h = _write_and_read(tmp_path, make(4, labels, [0, 10, 20, 30, 40, 0]))
     axis = h.member("fXaxis")
     assert axis.labels() is None
     assert not axis.traits.discrete
+    assert axis != _write_and_read(tmp_path, make(4, ABC + [(4, "d")], [0] * 6)).member(
+        "fXaxis"
+    )
 
-    with pytest.warns(UserWarning, match="labels for only 2 of its 4 bins") as record:
+    if any(bin_number != 0 for bin_number, _ in labels):
+        num_labeled = len({x for x, _ in labels if 1 <= x <= 4})
+        message = f"labels for only {num_labeled} of its 4 bins"
+    else:
+        message = f"{len(labels)} labels without bin numbers for its 4 bins"
+    with pytest.warns(UserWarning, match=message) as record:
         out = h.to_hist()
     assert record[0].filename == __file__  # the user's code, not Uproot's
     assert out.axes[0].edges.tolist() == [0, 1, 2, 3, 4]
@@ -145,6 +171,42 @@ def test_labeled_underflow(tmp_path, make):
     if make is _tprofile:
         # ROOT's number of fills is kept, including the dropped underflow's
         assert _write_and_read(tmp_path, out).member("fEntries") == 2
+
+
+@pytest.mark.parametrize(
+    ("data", "fBinSumw2"),
+    [
+        # weights that cancel, leaving only a sum of squared weights
+        ([0, 1, 0, 0, 0], [2, 1, 0, 0, 0]),
+        # a sum of values without a sum of weights, which warns only about the
+        # underflow, since it's dropped
+        ([-2, 1, 0, 0, 0], []),
+    ],
+)
+def test_labeled_underflow_tprofile(tmp_path, data, fBinSumw2):
+    p = _tprofile(3, ABC, data, entries=[0, 1, 0, 0, 0], fBinSumw2=fBinSumw2)
+    with pytest.warns(UserWarning) as record:
+        out = _write_and_read(tmp_path, p).to_hist()
+    assert len(record) == 1
+    assert "underflow bin of labeled axis" in str(record[0].message)
+    assert out.values().tolist() == [1, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("axis", "kept"),
+    [
+        ({}, True),
+        # boost-histogram's categories are written back as bins 0, 1, ..., so
+        # ROOT's x statistics don't apply to other edges
+        ({"fXmax": 1}, False),
+        ({"fXbins": [0, 0.5, 2, 3]}, False),
+    ],
+)
+def test_labeled_x_statistics(tmp_path, axis, kept):
+    p = _tprofile(3, ABC, [0, 10, 0, 30, 0], **axis)
+    h = _write_and_read(tmp_path, p).to_hist()
+    assert "fTsumw" in h.metadata
+    assert ("fTsumwx" in h.metadata) == ("fTsumwx2" in h.metadata) == kept
 
 
 def test_labels_pyroot(tmp_path):
@@ -193,13 +255,19 @@ def test_labels_pyroot(tmp_path):
 )
 @pytest.mark.parametrize("weighted", [False, True])
 def test_partial_flow_bins_1d(tmp_path, axis, fills, expected, weighted):
-    storage = hist.storage.Weight() if weighted else hist.storage.Double()
-    h = hist.Hist(axis, storage=storage)
-    h.fill(fills)
-    out = _write_and_read(tmp_path, h)
-    assert out.values(flow=True).tolist() == expected
     if weighted:
-        assert out.variances(flow=True).tolist() == expected
+        h = hist.Hist(axis, storage=hist.storage.Weight())
+        h.fill(fills, weight=2)
+    else:
+        h = hist.Hist(axis, storage=hist.storage.Double())
+        h.fill(fills)
+    out = _write_and_read(tmp_path, h)
+    expected = np.array(expected)
+    if weighted:
+        assert out.values(flow=True).tolist() == (2 * expected).tolist()
+        assert out.variances(flow=True).tolist() == (4 * expected).tolist()
+    else:
+        assert out.values(flow=True).tolist() == expected.tolist()
 
 
 def test_partial_flow_bins_2d(tmp_path):
