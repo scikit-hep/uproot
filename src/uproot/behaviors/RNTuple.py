@@ -263,8 +263,6 @@ class HasFields(Mapping):
         # For compatibility reasons we also accepts kwargs meant for TTrees
         interpretation_executor=None,
         filter_branch=unset,
-        # Private: iterate() has already checked these same filters.
-        _filters_checked=False,
     ):
         """
         Args:
@@ -405,10 +403,9 @@ class HasFields(Mapping):
             filter_branch=filter_branch,
             ak_add_doc=ak_add_doc,
         )
-        if not _filters_checked:
-            _check_for_no_fields(
-                self, filter_name, filter_typename, filter_field, filter_branch
-            )
+        _check_for_no_fields(
+            self, filter_name, filter_typename, filter_field, filter_branch
+        )
 
         # only read columns mentioned in the awkward form
         target_cols = []
@@ -693,7 +690,6 @@ class HasFields(Mapping):
                 ak_add_doc=ak_add_doc,
                 how=how,
                 filter_branch=filter_branch,
-                _filters_checked=True,
             )
             if report:
                 sub_entry_stop = min(start + step_size, entry_stop)
