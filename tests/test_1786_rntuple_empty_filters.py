@@ -39,3 +39,4 @@ def test_filter_on_leaf_field(file):
 
 def test_num_entries_for_without_fields(file):
     assert file["no_fields"].num_entries_for("1 kB") is None
+    assert file["no_fields"].num_entries_for("1 kB", filter_name="nope") is None
