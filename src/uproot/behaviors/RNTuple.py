@@ -97,9 +97,10 @@ class HasFields(Mapping):
                 ]
             else:
                 fields = []
-                for i, f in enumerate(rntuple.field_records):
-                    if f.parent_field_id != self._fid or f.parent_field_id == i:
-                        continue
+                # Look up the children in the parent-to-children map, which is
+                # built once per RNTuple: scanning all field records here would
+                # make listing all fields (e.g. keys(recursive=True)) O(N^2).
+                for i in rntuple._related_ids.get(self._fid, ()):
                     if rntuple.all_fields[i].is_anonymous:
                         # for anonymous fields, we use their children instead
                         fields.extend(rntuple.all_fields[i].fields)
