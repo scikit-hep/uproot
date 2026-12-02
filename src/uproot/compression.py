@@ -312,11 +312,13 @@ class _DecompressZSTD:
 class ZSTD(Compression, _DecompressZSTD):
     """
     Args:
-        level (int, 0-22): Compression level: 0 is uncompressed, 1 is minimally
-            compressed, and 22 is maximally compressed. The level is passed to
-            Zstandard unchanged. ROOT multiplies its own ZSTD level by 2, so ROOT's
-            ``505`` (``kUseGeneralPurpose``) is Zstandard level 10 and corresponds
-            to ``ZSTD(10)``.
+        level (int, 0-22): ROOT compression level: 0 is uncompressed and higher
+            levels compress more. The level is stored as given (``ZSTD(5)`` is
+            ROOT's ``505``) and doubled for the Zstandard backend, capped at 22
+            (``min(2 * level, 22)``), so ``ZSTD(5)`` compresses at Zstandard
+            level 10. The doubling matches ROOT. Although ROOT's documentation
+            says 9 is the maximum, ROOT accepts levels up to 22 and caps the
+            doubled value, and so does Uproot.
 
     Represents the ZSTD compression algorithm.
 
