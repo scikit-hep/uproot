@@ -2,13 +2,14 @@
 
 [![PyPI version](https://badge.fury.io/py/uproot.svg)](https://pypi.org/project/uproot)
 [![Conda-Forge](https://img.shields.io/conda/vn/conda-forge/uproot)](https://github.com/conda-forge/uproot-feedstock)
-[![Python 3.10‒3.15](https://img.shields.io/badge/python-3.10%E2%80%923.15-blue)](https://www.python.org)
+[![Python 3.11‒3.15](https://img.shields.io/badge/python-3.11%E2%80%923.15-blue)](https://www.python.org)
 [![BSD-3 Clause License](https://img.shields.io/badge/license-BSD%203--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 [![Continuous integration tests](https://github.com/scikit-hep/uproot/actions/workflows/build-test.yml/badge.svg)](https://github.com/scikit-hep/uproot/actions)
 
 [![Scikit-HEP](https://scikit-hep.org/assets/images/Scikit--HEP-Project-blue.svg)](https://scikit-hep.org/)
 [![DOI 10.5281/zenodo.4340632](https://zenodo.org/badge/DOI/10.5281/zenodo.4340632.svg)](https://doi.org/10.5281/zenodo.4340632)
 [![Documentation](https://img.shields.io/badge/docs-online-success)](https://uproot.readthedocs.io/)
+[![Coverage](https://codecov.io/gh/scikit-hep/uproot/graph/badge.svg?branch=main)](https://codecov.io/gh/scikit-hep/uproot)
 
 [![NSF-1836650](https://img.shields.io/badge/NSF-1836650-blue.svg)](https://nsf.gov/awardsearch/showAward?AWD_ID=1836650)
 [![NSF-2121686](https://img.shields.io/badge/NSF-2121686-blue.svg)](https://nsf.gov/awardsearch/showAward?AWD_ID=2121686)
@@ -81,7 +82,7 @@ The following libraries are also useful in conjunction with Uproot, but are not 
 **For exporting TTrees to [Pandas](https://pandas.pydata.org/):**
 
    * `pandas`: if `library="pd"`.
-   * `awkward-pandas`: if `library="pd"` and the data have irregular structure ("jagged" arrays), see [awkward-pandas](https://github.com/intake/awkward-pandas).
+   * `awkward-pandas`: if `library="pd"` and the data have irregular structure ("jagged" arrays), see [awkward-pandas](https://github.com/intake/awkward-pandas). Uproot 5.8 will no longer require it, and 5.9 will remove support for it; see [akimbo](https://github.com/intake/akimbo) for a replacement of its `.ak` accessor.
 
 **For exporting histograms:**
 

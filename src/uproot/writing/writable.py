@@ -22,6 +22,7 @@ import datetime
 import difflib
 import itertools
 import queue
+import struct
 import sys
 import uuid
 from collections.abc import Mapping, MutableMapping
@@ -251,6 +252,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
         self._trees = {}
         self._ntuples = {}
+        self._tree_basket_seeks_cache = None
 
     def __repr__(self):
         return f"<WritableFile {self.file_path!r} at 0x{id(self):012x}>"
@@ -455,6 +457,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
     def _new_tree(self, tree):
         self._trees[tree._cascading.key.seek_location] = tree
+        self._invalidate_tree_basket_seeks_cache()
 
     def _new_ntuple(self, ntuple):
         self._ntuples[ntuple._cascading.key.seek_location] = ntuple
@@ -475,8 +478,42 @@ class WritableFile(uproot.reading.CommonFileMethods):
         tree = self._trees[oldloc]
         del self._trees[oldloc]
         self._trees[newloc] = tree
+        self._invalidate_tree_basket_seeks_cache()
 
-    def _read_key(self, key, parent=None):
+    def _invalidate_tree_basket_seeks_cache(self):
+        self._tree_basket_seeks_cache = None
+
+    def _get_surviving_tree_basket_seeks(
+        self, streamers, exclude_dir_path, exclude_key
+    ):
+        if self._tree_basket_seeks_cache is None:
+            cache = {}
+            for d, other_key in _iter_all_keys(self):
+                if _is_ttree_classname(other_key.classname.string, streamers):
+                    cache_id = (
+                        d.path,
+                        other_key.name.string,
+                        other_key.cycle,
+                        other_key.seek_location,
+                    )
+                    stree = self._read_key(other_key, d, minimal_ttree_metadata=True)
+                    ranges = _collect_tree_basket_ranges(stree)
+                    cache[cache_id] = {s for s, _ in ranges}
+            self._tree_basket_seeks_cache = cache
+
+        exclude_id = (
+            exclude_dir_path,
+            exclude_key.name.string,
+            exclude_key.cycle,
+            exclude_key.seek_location,
+        )
+        surviving = set()
+        for cid, seeks in self._tree_basket_seeks_cache.items():
+            if cid != exclude_id:
+                surviving.update(seeks)
+        return surviving
+
+    def _read_key(self, key, parent=None, minimal_ttree_metadata=False):
         """
         Deserializes the object at ``key`` (anything with ``seek_location``,
         ``num_bytes`` and ``compressed_bytes``) from the sink, with
@@ -484,7 +521,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
         whole file isn't read into memory.
         """
         readforupdate = self._read_for_update()
-        readforupdate.options["minimal_ttree_metadata"] = False
+        readforupdate.options["minimal_ttree_metadata"] = minimal_ttree_metadata
 
         raw_bytes = self._sink.read(
             key.seek_location,
@@ -511,6 +548,114 @@ class WritableFile(uproot.reading.CommonFileMethods):
         )
         out.options = dict(uproot.reading.open.defaults)
         return out
+
+
+_KNOWN_TTREE_CLASSES = frozenset(
+    {"TTree", "TNtuple", "TNtupleD", "TTreeSQL", "THbookTree", "TChain"}
+)
+
+
+def _is_ttree_classname(classname, streamers=None):
+    if classname == "TTree" or classname in _KNOWN_TTREE_CLASSES:
+        return True
+    if not streamers:
+        return False
+    streamer_map = {}
+    for s in streamers:
+        if hasattr(s, "name") and hasattr(s, "elements"):
+            bases = [
+                el.name
+                for el in s.elements
+                if isinstance(el, uproot.streamers.Model_TStreamerBase)
+            ]
+            streamer_map[s.name] = bases
+
+    visited = set()
+    stack = [classname]
+    while stack:
+        curr = stack.pop()
+        if curr == "TTree" or curr in _KNOWN_TTREE_CLASSES:
+            return True
+        if curr in visited:
+            continue
+        visited.add(curr)
+        for base in streamer_map.get(curr, []):
+            stack.append(base)
+    return False
+
+
+def _iter_all_keys(file_obj):
+    dirs = [file_obj.root_directory]
+    while dirs:
+        d = dirs.pop()
+        for k in d._cascading.data._keys:
+            yield d, k
+        for dk in d._cascading.data.dir_keys:
+            dirs.append(d._subdir(dk))
+
+
+def _collect_tree_basket_ranges(tree):
+    ranges = []
+    try:
+        if not tree.has_member("fBranches"):
+            return ranges
+        stack = list(tree.member("fBranches"))
+    except Exception:
+        return ranges
+
+    while stack:
+        branch = stack.pop()
+        try:
+            if branch.has_member("fBranches"):
+                sub_branches = branch.member("fBranches")
+                if sub_branches:
+                    stack.extend(sub_branches)
+
+            if branch.has_member("fFileName"):
+                filename = branch.member("fFileName")
+                if filename and len(filename) > 0:
+                    continue
+
+            if branch.has_member("fBasketSeek") and branch.has_member("fBasketBytes"):
+                seeks = branch.member("fBasketSeek")
+                nbytes_list = branch.member("fBasketBytes")
+                for seek, nbytes in zip(seeks, nbytes_list, strict=False):
+                    s = int(seek)
+                    nb = int(nbytes)
+                    if s > 0 and nb > 0:
+                        ranges.append((s, s + nb))
+        except Exception:
+            continue
+
+    return ranges
+
+
+def _validate_basket_key(sink, seek, nbytes):
+    try:
+        raw_prefix = sink.read(seek, 6, insist=False)
+        if len(raw_prefix) < 6:
+            return False
+        fNbytes, fVersion = struct.unpack(">ih", raw_prefix)
+        if fNbytes != nbytes:
+            return False
+
+        if fVersion > 1000:
+            header_size = uproot.reading._key_format_big.size
+        else:
+            header_size = uproot.reading._key_format_small.size
+
+        raw_key = sink.read(seek, header_size + 8, insist=False)
+        if len(raw_key) < header_size + 1:
+            return False
+
+        classname_len = raw_key[header_size]
+        if len(raw_key) < header_size + 1 + classname_len:
+            return False
+
+        classname = raw_key[header_size + 1 : header_size + 1 + classname_len]
+        return classname == b"TBasket"
+    except Exception:
+        return False
 
 
 class WritableDirectory(MutableMapping):
@@ -680,6 +825,22 @@ class WritableDirectory(MutableMapping):
     def __contains__(self, where):
         if self._cascading.data.haskey(where):
             return True
+        if isinstance(where, str) and (";" in where or "/" in where):
+            items = [item for item in where.split("/") if item != ""]
+            step = self
+            for item in items[:-1]:
+                key = step._cascading.data.get_key(*_parse_name_cycle(item))
+                if key is None or key.classname.string not in (
+                    "TDirectory",
+                    "TDirectoryFile",
+                ):
+                    return False
+                step = step._subdir(key)
+            return (
+                bool(items)
+                and step._cascading.data.get_key(*_parse_name_cycle(items[-1]))
+                is not None
+            )
         return any(where in self._subdir(x) for x in self._cascading.data.dir_keys)
 
     def __iter__(self):
@@ -1022,6 +1183,16 @@ class WritableDirectory(MutableMapping):
         if "/" in where or ":" in where:
             items = where.split("/")
             step = last = self
+            last_item = max(
+                (i for i, item in enumerate(items) if item != ""), default=None
+            )
+            if last_item is None and not isget:
+                raise uproot.KeyInFileError(
+                    where,
+                    keys=self._cascading.data.key_names,
+                    file_path=self.file_path,
+                    object_path=self.object_path,
+                )
 
             for i, item in enumerate(items):
                 if item != "":
@@ -1032,19 +1203,18 @@ class WritableDirectory(MutableMapping):
                                 because="TTrees in writable files can't be indexed by TBranch name",
                                 file_path=self.file_path,
                             )
+                        elif i == last_item and not isget:
+                            return step._del(*_parse_name_cycle(item))
                         else:
                             last = step
                             step = step[item]
 
                     elif isinstance(step, WritableTree):
-                        rest = items[i:]
-                        if len(rest) != 0:
-                            raise uproot.KeyInFileError(
-                                where,
-                                because="TTrees in writable files can't be indexed by TBranch name",
-                                file_path=self.file_path,
-                            )
-                        return step
+                        raise uproot.KeyInFileError(
+                            where,
+                            because="TTrees in writable files can't be indexed by TBranch name",
+                            file_path=self.file_path,
+                        )
 
                     else:
                         raise uproot.KeyInFileError(
@@ -1056,15 +1226,7 @@ class WritableDirectory(MutableMapping):
             return step
 
         else:
-            if ";" in where:
-                at = where.rindex(";")
-                item, cycle = where[:at], where[at + 1 :]
-                try:
-                    cycle = int(cycle)
-                except ValueError:
-                    item, cycle = where, None
-            else:
-                item, cycle = where, None
+            item, cycle = _parse_name_cycle(where)
 
             if isget:
                 return self._get(item, cycle)
@@ -1253,6 +1415,8 @@ class WritableDirectory(MutableMapping):
                 ),
                 "tleaf_special_struct": _struct.Struct(">" + sc + sc),
             }
+            # only a registered custom interpretation could make a leafless TBranch
+            # interpretable; it can't be extended (see _rewrite_blockers)
             if _leaves:
                 bd["leaf_name"] = _leaves[0].member("fName")
                 bd["leaf_title"] = _leaves[0].member("fTitle")
@@ -1625,13 +1789,56 @@ class WritableDirectory(MutableMapping):
                 file_path=self.file_path,
                 object_path=self.object_path,
             )
+        key_range = (
+            key.seek_location,
+            key.seek_location + key.num_bytes + key.compressed_bytes,
+        )
+        ranges_to_free = []
+        streamers = self._file._cascading.tlist_of_streamers
+        if not _is_ttree_classname(key.classname.string, streamers):
+            ranges_to_free.append(key_range)
+        else:
+            try:
+                # Another key may point at this same TTree record; only free the
+                # record if no other key does. If the scan fails, free nothing.
+                if not any(
+                    other_key.seek_location == key.seek_location
+                    and not (
+                        d.path == self._path
+                        and other_key.name.string == key.name.string
+                        and other_key.cycle == key.cycle
+                    )
+                    for d, other_key in _iter_all_keys(self._file)
+                ):
+                    ranges_to_free.append(key_range)
+                tree_obj = self._file._read_key(key, self)
+                basket_ranges = _collect_tree_basket_ranges(tree_obj)
+                if basket_ranges:
+                    surviving_seeks = self._file._get_surviving_tree_basket_seeks(
+                        streamers, self._path, key
+                    )
+                    for b_start, b_stop in basket_ranges:
+                        if b_start not in surviving_seeks and _validate_basket_key(
+                            self._file.sink, b_start, b_stop - b_start
+                        ):
+                            ranges_to_free.append((b_start, b_stop))
+                if self._file._tree_basket_seeks_cache is not None:
+                    del_id = (
+                        self._path,
+                        key.name.string,
+                        key.cycle,
+                        key.seek_location,
+                    )
+                    self._file._tree_basket_seeks_cache.pop(del_id, None)
+            except Exception:
+                self._file._invalidate_tree_basket_seeks_cache()
+
         for handles in (self._file._trees, self._file._ntuples):
             handle = handles.pop(key.seek_location, None)
             if handle is not None:
                 handle._deleted = True
-        start = key.seek_location
-        stop = start + key.num_bytes + key.compressed_bytes
-        self._cascading.freesegments.release(start, stop)
+
+        self._cascading.freesegments.release_many(ranges_to_free)
 
         self._cascading._data.remove_key(key)
         self._cascading.header.modified_on = datetime.datetime.now()
@@ -2205,6 +2412,25 @@ in file {source.file_path} in directory {source.path}"""
 
             uproot.writing.identify.add_to_directory(v, name, directory, streamers)
         self._file._cascading.streamers.update_streamers(self._file.sink, streamers)
+        self._file._invalidate_tree_basket_seeks_cache()
+
+
+def _parse_name_cycle(where):
+    """Split a key name of the form ``"name;cycle"`` into its name and cycle number.
+
+    The cycle number is ``None`` if ``where`` has no ``";"`` or if the text after
+    the last ``";"`` is not an integer, in which case the whole of ``where`` is the
+    name.
+    """
+    if ";" in where:
+        at = where.rindex(";")
+        name, cycle = where[:at], where[at + 1 :]
+        try:
+            return name, int(cycle)
+        except ValueError:
+            return where, None
+    else:
+        return where, None
 
 
 def _is_jagged(data):
@@ -2666,10 +2892,6 @@ class WritableTree:
         # extend()/add_branches() call (the same trust extend() itself places in
         # it), so there's no need to re-read and re-parse the whole tree from
         # disk here
-        if self._cascading is None:
-            raise RuntimeError(
-                "_cascading is None: this should not happen; please report this bug"
-            )
         casc = self._cascading
 
         if counter_name is not None and not callable(counter_name):
@@ -3156,9 +3378,11 @@ class WritableTree:
                 )
                 self._commit_branches(staged)
                 casc.extend(self._file, self._file.sink, data, prepared=prepared)
+                self._file._invalidate_tree_basket_seeks_cache()
                 return
 
         self._cascading.extend(self._file, self._file.sink, data)
+        self._file._invalidate_tree_basket_seeks_cache()
 
     def show(
         self,
