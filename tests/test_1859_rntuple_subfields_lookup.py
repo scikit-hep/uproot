@@ -49,6 +49,7 @@ def test_keys_do_not_scan_all_field_records_per_field():
         rntuple = file["ntuple"]
         records = rntuple.field_records
         n = len(records)
+        assert n > 10
 
         class CountingList(list):
             iterations = 0
@@ -58,7 +59,17 @@ def test_keys_do_not_scan_all_field_records_per_field():
                 return super().__iter__()
 
         rntuple._field_records = CountingList(records)
+        # Drop everything derived from the field records, so that listing the
+        # keys has to read them again.
+        rntuple._related_ids_ = None
+        rntuple._tuple_field_ids_ = None
+        rntuple._field_names = None
+        rntuple._fields = None
+        rntuple._all_fields = None
+        rntuple._lookup = None
+
         keys = rntuple.keys(recursive=True)
         assert len(keys) > 0
-        # A scan per field would iterate over the records ~n times.
-        assert CountingList.iterations < n
+        # The records must have been read, but not once per field: a scan per
+        # field would iterate over the records ~n times.
+        assert 1 <= CountingList.iterations < n
