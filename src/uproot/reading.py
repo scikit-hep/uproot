@@ -1950,10 +1950,33 @@ class ReadOnlyDirectory(Mapping):
     def __iter__(self):
         return self.iterkeys()
 
+    def _is_key_with_slash(self, where):
+        """
+        True if ``where``, with an optional cycle number, is the name of a key in
+        this directory that has a slash (``/``) in it, which ROOT can write with
+        ``obj.Write("a/b")``. Such a name is looked up as it is, not as a path.
+        """
+        if "/" not in where:
+            return False
+        if ";" in where:
+            at = where.rindex(";")
+            try:
+                int(where[at + 1 :])
+            except ValueError:
+                pass
+            else:
+                where = where[:at]
+        return where in self._keys_lookup
+
     def descent_into_path(self, where):
         items = re.split("[:/]", where)
         step = last = self
+        start = 0
         for item in items[:-1]:
+            if isinstance(step, ReadOnlyDirectory) and step._is_key_with_slash(
+                where[start:]
+            ):
+                return step, where[start:]
             if item != "":
                 if isinstance(step, ReadOnlyDirectory):
                     last = step
@@ -1965,6 +1988,7 @@ class ReadOnlyDirectory(Mapping):
                         keys=[key.fName for key in last._keys],
                         file_path=self._file.file_path,
                     )
+            start += len(item) + 1
         return step, items[-1]
 
     def title_of(self, where, recursive=True):
@@ -2070,7 +2094,7 @@ class ReadOnlyDirectory(Mapping):
         """
         where = uproot._util.ensure_str(where)
 
-        if "/" in where:
+        if "/" in where and not self._is_key_with_slash(where):
             step, last_item = self.descent_into_path(where)
             return step.key(last_item)
 
@@ -2114,7 +2138,10 @@ class ReadOnlyDirectory(Mapping):
             for i, item in enumerate(items):
                 if item != "":
                     if isinstance(step, ReadOnlyDirectory):
-                        if ":" in item and item not in step:
+                        rest = "/".join(items[i:])
+                        if step._is_key_with_slash(rest):
+                            return step.key(rest).get()
+                        elif ":" in item and item not in step:
                             index = item.index(":")
                             head, tail = item[:index], item[index + 1 :]
                             last = step
