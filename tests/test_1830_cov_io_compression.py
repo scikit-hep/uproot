@@ -198,4 +198,3 @@ def test_block_is_shorter_than_its_header_says():
         rf"{len(DATA) + 1} bytes.\nin file test.root",
     ):
         decompress(block, len(DATA) + 1)
-
