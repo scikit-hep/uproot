@@ -263,7 +263,8 @@ class LZ4(Compression, _DecompressLZ4):
     """
     Args:
         level (int, 0-12): Compression level: 0 is uncompressed, 1 is minimally
-            compressed, and 12 is maximally compressed.
+            compressed, and 12 is maximally compressed. Currently, every level
+            other than 0 compresses the same, with LZ4's fast compressor.
 
     Represents the LZ4 compression algorithm.
 
@@ -312,13 +313,11 @@ class _DecompressZSTD:
 class ZSTD(Compression, _DecompressZSTD):
     """
     Args:
-        level (int, 0-22): ROOT compression level: 0 is uncompressed and higher
-            levels compress more. The level is stored as given (``ZSTD(5)`` is
-            ROOT's ``505``) and doubled for the Zstandard backend, capped at 22
-            (``min(2 * level, 22)``), so ``ZSTD(5)`` compresses at Zstandard
-            level 10. The doubling matches ROOT. Although ROOT's documentation
-            says 9 is the maximum, ROOT accepts levels up to 22 and caps the
-            doubled value, and so does Uproot.
+        level (int, 0-11): ROOT compression level: 0 is uncompressed, 1 is
+            minimally compressed, and 11 is maximally compressed. The level is
+            stored as given (``ZSTD(5)`` is ROOT's ``505``) and, as in ROOT,
+            doubled for Zstandard, so ``ZSTD(5)`` compresses at Zstandard level
+            10 (see :ref:`uproot.compression.ZSTD.backend_level`).
 
     Represents the ZSTD compression algorithm.
 
@@ -333,8 +332,9 @@ class ZSTD(Compression, _DecompressZSTD):
     @property
     def level(self):
         """
-        The compression level: 0 is uncompressed, 1 is minimally compressed, and
-        22 is maximally compressed.
+        The ROOT compression level: 0 is uncompressed, 1 is minimally
+        compressed, and 11 is maximally compressed. It is doubled for Zstandard
+        (see :ref:`uproot.compression.ZSTD.backend_level`).
         """
         return self._level
 
