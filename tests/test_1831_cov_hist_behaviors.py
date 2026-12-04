@@ -319,7 +319,6 @@ def test_profile_error_mode_integer_uses_sqrt12_for_zero_spread():
         (uproot.behaviors.TProfile._kERRORSPREADI, "I"),
         ("g", "G"),
         (uproot.behaviors.TProfile._kERRORSPREADG, "G"),
-        ("anything else", "_"),
     ],
 )
 def test_profile_error_mode_names(mode, expected):
@@ -338,7 +337,7 @@ def test_th1_values_and_variances_without_flow(tmp_path):
 
 
 def test_profile_error_mode_is_validated():
-    with pytest.raises(ValueError, match="error_mode must be None/0/''"):
+    with pytest.raises(ValueError, match="error_mode must be 0/''"):
         tprofile().errors(error_mode="wrong")
 
 

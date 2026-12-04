@@ -194,7 +194,11 @@ def test_expressions_act_as_filter_name(ntuple):
 
 
 def test_num_entries_for_nothing_selected(ntuple):
-    assert ntuple.num_entries_for("1 MB", filter_name="does_not_exist") is None
+    with pytest.raises(
+        ValueError,
+        match="^no fields matched the given filters: filter_name='does_not_exist'$",
+    ):
+        ntuple.num_entries_for("1 MB", filter_name="does_not_exist")
 
 
 @pytest.mark.parametrize("filter_name", ["x", "vec"])

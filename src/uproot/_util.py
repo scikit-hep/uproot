@@ -70,23 +70,16 @@ def ensure_numpy(array, types=(numpy.bool_, numpy.integer, numpy.floating)):
     desired type and raises TypeError if it cannot.
     """
 
-    with warnings.catch_warnings():
-        warnings.simplefilter(
-            "error", getattr(numpy, "exceptions", numpy).VisibleDeprecationWarning
-        )
-        if isinstance(array, awkward.contents.Content):
-            out = awkward.to_numpy(array)
-        else:
-            try:
-                out = numpy.asarray(array)
-            except (
-                ValueError,
-                getattr(numpy, "exceptions", numpy).VisibleDeprecationWarning,
-            ) as err:
-                raise TypeError("cannot be converted to a NumPy array") from err
-        if not issubclass(out.dtype.type, types):
-            raise TypeError(f"cannot be converted to a NumPy array of type {types}")
-        return out
+    if isinstance(array, awkward.contents.Content):
+        out = awkward.to_numpy(array)
+    else:
+        try:
+            out = numpy.asarray(array)
+        except ValueError as err:
+            raise TypeError("cannot be converted to a NumPy array") from err
+    if not issubclass(out.dtype.type, types):
+        raise TypeError(f"cannot be converted to a NumPy array of type {types}")
+    return out
 
 
 def is_file_like(
@@ -437,6 +430,27 @@ def _edit_distance(a: str, b: str) -> int:
             if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
                 rows[i][j] = min(rows[i][j], rows[i - 2][j - 2] + 1)
     return rows[len(a)][len(b)]
+
+
+def warn_outside_uproot(message, category=UserWarning):
+    """
+    Like ``warnings.warn``, but attributes the warning to the first caller
+    outside of Uproot, wherever in Uproot it's called from.
+    """
+    # not abspath: code filenames are spelled like the module's __file__
+    uproot_dir = os.path.dirname(__file__) + os.sep
+    frame = sys._getframe(1)
+    stacklevel = 2
+    while frame is not None and (
+        frame.f_code.co_filename.startswith(uproot_dir)
+        # code that Uproot compiles: models generated from StreamerInfo (see
+        # uproot.deserialization), and also expressions passed to arrays(),
+        # which have no source to point to, so their caller is used instead
+        or frame.f_code.co_filename == "<dynamic>"
+    ):
+        frame = frame.f_back
+        stacklevel += 1
+    warnings.warn(message, category, stacklevel=stacklevel)
 
 
 def _check_unknown_options(
