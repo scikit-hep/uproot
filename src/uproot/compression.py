@@ -341,9 +341,19 @@ class ZSTD(Compression, _DecompressZSTD):
             raise ValueError("Compression level must be between 0 and 22 (inclusive)")
         self._level = int(value)
 
+    @property
+    def backend_level(self) -> int:
+        """
+        The level handed to the ZSTD implementation.
+
+        ROOT doubles the stored level and caps it at 22 (see ``ZipZSTD.cxx``),
+        so a file written with ``505`` compresses at backend level 10.
+        """
+        return min(2 * self._level, 22)
+
     def compress(self, data: bytes) -> bytes:
         zstd = cramjam.zstd
-        return zstd.compress(data, level=self._level)
+        return zstd.compress(data, level=self.backend_level)
 
 
 algorithm_codes = {
