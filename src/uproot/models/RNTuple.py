@@ -180,6 +180,7 @@ in file {self.file.file_path}"""
         self._fields = None
         self._all_fields = None
         self._lookup = None
+        self._attribute_sets = None
 
     @property
     def all_fields(self):
@@ -532,6 +533,20 @@ in file {self.file.file_path}"""
         else:
             decomp_chunk = chunk
         return decomp_chunk, cursor
+
+    def _read_attribute_set(self, record):
+        decomp_chunk, cursor = self.read_locator(
+            record.locator, record.anchor_uncompressed_size
+        )
+        attr_rntuple = Model_ROOT_3a3a_RNTuple.read(
+            decomp_chunk, cursor, {}, self._file, self._file, self
+        )
+        return uproot.behaviors.RNTuple.RNTupleAttributeSet(
+            record.attribute_set_name,
+            (record.schema_version_major, record.schema_version_minor),
+            attr_rntuple,
+            self,
+        )
 
     @property
     def page_list_envelopes(self):

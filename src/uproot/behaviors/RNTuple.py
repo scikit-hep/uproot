@@ -180,12 +180,20 @@ class HasFields(Mapping):
 
         top_names = []
         record_list = []
-        if self is rntuple:
+        if self is rntuple or isinstance(self, RNTupleAttributeSet):
             field_path = None
-            key_prefixes = uproot.models.RNTuple._key_prefixes(keys)
+            user_data = (
+                self._user_data_field if isinstance(self, RNTupleAttributeSet) else None
+            )
+            prefixed_keys = (
+                [f"{user_data.name}.{k}" for k in keys]
+                if user_data is not None
+                else keys
+            )
+            key_prefixes = uproot.models.RNTuple._key_prefixes(prefixed_keys)
             for field in self.fields:
                 # the field needs to be in the keys or be a parent of a field in the keys
-                if field.name in key_prefixes:
+                if field.path in key_prefixes:
                     top_names.append(field.name)
                     record_list.append(
                         rntuple._field_form(
@@ -1237,7 +1245,7 @@ class HasFields(Mapping):
                 raise uproot.KeyInFileError(
                     original_where,
                     keys=self.keys(recursive=recursive),
-                    file_path=self.ntuple.parent._file.file_path,
+                    file_path=self.ntuple.file.file_path,
                     object_path=self.path,
                 ) from None
             return this
@@ -1250,7 +1258,7 @@ class HasFields(Mapping):
                 raise uproot.KeyInFileError(
                     original_where,
                     keys=self.keys(recursive=recursive),
-                    file_path=self.ntuple.parent._file.file_path,
+                    file_path=self.ntuple.file.file_path,
                     object_path=self.path,
                 )
 
@@ -1258,7 +1266,7 @@ class HasFields(Mapping):
             raise uproot.KeyInFileError(
                 original_where,
                 keys=self.keys(recursive=recursive),
-                file_path=self.ntuple.parent._file.file_path,
+                file_path=self.ntuple.file.file_path,
                 object_path=self.path,
             )
 
@@ -1323,7 +1331,16 @@ class HasFields(Mapping):
         blank = "   "
 
         def recursive_show(field, header="", first=True, last=True, recursive=True):
-            outstr = f"""{header}{"" if first else (elbow if last else tee)}{field.name} ({"ROOT::RNTuple" if isinstance(field, uproot.behaviors.RNTuple.RNTuple) else field.typename})"""
+            if isinstance(field, uproot.behaviors.RNTuple.RNTuple):
+                typename = "ROOT::RNTuple"
+            elif isinstance(field, uproot.behaviors.RNTuple.RNTupleAttributeSet):
+                typename = "ROOT::RNTupleAttributeSet"
+            else:
+                typename = field.typename
+            outstr = (
+                f"{header}{'' if first else (elbow if last else tee)}"
+                f"{field.name} ({typename})"
+            )
             stream.write(outstr[:max_width] + "\n")
             if field.description != "":
                 outstr = f"""{header}{"" if first else (blank if last else pipe)}Description: {field.description}"""
@@ -1402,6 +1419,8 @@ class RNTuple(HasFields):
         """
         Object path of the ``RNTuple``.
         """
+        if isinstance(self.parent, uproot.behaviors.RNTuple.RNTuple):
+            return f"{self.parent.object_path}:{self.name}"
         return self.parent.object_path
 
     @property
@@ -1410,17 +1429,318 @@ class RNTuple(HasFields):
         String that uniquely specifies this ``RNTuple`` in its path, to use as
         part of object and array cache keys.
         """
+        if isinstance(self.parent, uproot.behaviors.RNTuple.RNTuple):
+            return f"{self.parent.cache_key}:{self.name}"
         return f"{self.parent.cache_key}{self.name};{self.parent.fCycle}"
+
+    @property
+    def attribute_sets(self):
+        """
+        The linked attribute sets of the RNTuple as a mapping from name to
+        :doc:`uproot.behaviors.RNTuple.RNTupleAttributeSet`.
+        """
+        if self._attribute_sets is None:
+            self._attribute_sets = {
+                record.attribute_set_name: self._read_attribute_set(record)
+                for record in self.footer.linked_attribute_sets
+            }
+        return self._attribute_sets
+
+    def attribute_set(self, name):
+        """
+        Returns the linked attribute set named ``name``.
+        """
+        if name in self.attribute_sets:
+            return self.attribute_sets[name]
+        available = list(self.attribute_sets.keys())
+        raise KeyError(
+            f"RNTuple {self.name!r} has no attribute set {name!r}. "
+            f"Available attribute sets: {available}"
+        )
+
+
+class RNTupleAttributeRow(Mapping):
+    """
+    A single row in an RNTuple attribute set corresponding to a validity range.
+    """
+
+    def __init__(self, attribute_set, index, range_tuple):
+        self._attribute_set = attribute_set
+        self._index = index
+        self._range = range_tuple
+
+    @property
+    def attribute_set(self):
+        """
+        The :doc:`uproot.behaviors.RNTuple.RNTupleAttributeSet` containing this row.
+        """
+        return self._attribute_set
+
+    @property
+    def index(self):
+        """
+        The entry index of this row within the attribute set.
+        """
+        return self._index
+
+    @property
+    def range(self):
+        """
+        The (start, end) validity interval for this row in the parent RNTuple.
+        """
+        return self._range
+
+    @property
+    def range_start(self):
+        """
+        The starting entry index (inclusive) of this row in the parent RNTuple.
+        """
+        return self._range[0]
+
+    @property
+    def range_end(self):
+        """
+        The ending entry index (exclusive) of this row in the parent RNTuple.
+        """
+        return self._range[1]
+
+    def keys(self):
+        """
+        List of top-level attribute field names available in this row.
+        """
+        return [field.name for field in self._attribute_set.fields]
+
+    def __getitem__(self, name):
+        field = self._attribute_set[name]
+        val = field.array(entry_start=self._index, entry_stop=self._index + 1)[0]
+        return val.to_list() if hasattr(val, "to_list") else val
+
+    def __iter__(self):
+        yield from self.keys()
+
+    def __len__(self):
+        return len(self.keys())
+
+    def __contains__(self, key):
+        return key in self.keys()
+
+    def to_dict(self):
+        """
+        Returns a dictionary mapping top-level attribute names to their values for this row.
+        """
+        fields = self._attribute_set.fields
+        if not fields:
+            return {}
+        arr = self._attribute_set.arrays(
+            entry_start=self._index, entry_stop=self._index + 1
+        )
+        out = {}
+        for field in fields:
+            val = arr[field.name][0]
+            out[field.name] = val.to_list() if hasattr(val, "to_list") else val
+        return out
+
+    def __repr__(self):
+        return (
+            f"<RNTupleAttributeRow {self._attribute_set.name!r} "
+            f"[{self.range_start}, {self.range_end}) entry={self._index} "
+            f"{self.to_dict()!r}>"
+        )
+
+
+class RNTupleAttributeSet(HasFields):
+    """
+    Representation of an RNTuple linked attribute set.
+
+    In ROOT RNTuple, an attribute set is a dataset stored alongside the main
+    RNTuple containing validity intervals and metadata fields.
+
+    Args:
+        name (str): The name of the attribute set.
+        schema_version (tuple of int): The (major, minor) version of the attribute set schema.
+        ntuple (Model_ROOT_3a3a_RNTuple): The underlying RNTuple model representing the attribute set.
+        parent (RNTuple): The parent RNTuple to which this attribute set is linked.
+    """
+
+    def __init__(self, name, schema_version, ntuple, parent):
+        self._name = name
+        self._schema_version = schema_version
+        self._ntuple = ntuple
+        self._parent = parent
+        self._fields = None
+        self._lookup = None
+        self._cached_range_start = None
+        self._cached_range_len = None
+        self._cached_ranges = None
+
+    @property
+    def name(self):
+        """
+        Name of the attribute set.
+        """
+        return self._name
+
+    @property
+    def description(self):
+        """
+        Description of the underlying attribute set RNTuple.
+        """
+        return self._ntuple.description
+
+    @property
+    def schema_version(self):
+        """
+        Tuple of (major, minor) schema version of the attribute set.
+        """
+        return self._schema_version
+
+    @property
+    def parent(self):
+        """
+        The parent RNTuple to which this attribute set is linked.
+        """
+        return self._parent
+
+    @property
+    def path(self):
+        """
+        Path of this attribute set relative to its parent RNTuple.
+        """
+        return f"{self._parent.object_path}:{self._name}"
+
+    @property
+    def _user_data_field(self):
+        for field in self._ntuple.fields:
+            if field.name == "_userData":
+                return field
+        return None
+
+    @property
+    def _field_root(self):
+        user_data = self._user_data_field
+        return user_data if user_data is not None else self._ntuple
+
+    @property
+    def fields(self):
+        """
+        Top-level attribute :doc:`uproot.models.RNTuple.RField` instances in this attribute set.
+        """
+        if self._fields is None:
+            user_data = self._user_data_field
+            if user_data is not None:
+                self._fields = list(user_data.fields)
+            else:
+                self._fields = [
+                    field
+                    for field in self._ntuple.fields
+                    if not field.name.startswith("_")
+                ]
+        return self._fields
+
+    def _load_ranges(self):
+        if self._cached_range_start is None:
+            if "_rangeStart" in self._ntuple and "_rangeLen" in self._ntuple:
+                self._cached_range_start = self._ntuple["_rangeStart"].array(
+                    library="np"
+                )
+                self._cached_range_len = self._ntuple["_rangeLen"].array(library="np")
+            else:
+                self._cached_range_start = numpy.empty(0, dtype=numpy.uint64)
+                self._cached_range_len = numpy.empty(0, dtype=numpy.uint64)
+
+    @property
+    def range_start(self):
+        """
+        Starting entry indices in the parent RNTuple for each attribute row.
+        """
+        self._load_ranges()
+        return self._cached_range_start
+
+    @property
+    def range_len(self):
+        """
+        Number of entries in the parent RNTuple spanned by each attribute row.
+        """
+        self._load_ranges()
+        return self._cached_range_len
+
+    @property
+    def range_end(self):
+        """
+        Ending entry indices (half-open, range_start + range_len) in the parent RNTuple.
+        """
+        return self.range_start + self.range_len
+
+    @property
+    def ranges(self):
+        """
+        List of (start, end) tuples for the validity intervals of all rows.
+        """
+        if self._cached_ranges is None:
+            self._cached_ranges = [
+                (int(s), int(s + length))
+                for s, length in zip(self.range_start, self.range_len, strict=True)
+            ]
+        return self._cached_ranges
+
+    def locate_ranges(self, entry_index):
+        """
+        Returns a list of all attribute row indices whose validity range
+        covers ``entry_index``.
+        """
+        if entry_index < 0:
+            return []
+        starts = self.range_start
+        ends = self.range_end
+        mask = (starts <= entry_index) & (entry_index < ends)
+        return [int(i) for i in numpy.nonzero(mask)[0]]
+
+    def locate_range(self, entry_index):
+        """
+        Returns the first attribute row index whose validity range covers
+        ``entry_index``, or None if ``entry_index`` is not covered.
+        """
+        matches = self.locate_ranges(entry_index)
+        return matches[0] if matches else None
+
+    def rows_for_entry(self, entry_index):
+        """
+        Returns a list of :doc:`uproot.behaviors.RNTuple.RNTupleAttributeRow`
+        instances covering ``entry_index``.
+        """
+        ranges = self.ranges
+        return [
+            RNTupleAttributeRow(self, idx, ranges[idx])
+            for idx in self.locate_ranges(entry_index)
+        ]
+
+    def for_entry(self, entry_index, default=None):
+        """
+        Returns the first :doc:`uproot.behaviors.RNTuple.RNTupleAttributeRow`
+        covering ``entry_index``, or ``default`` if ``entry_index`` is not covered.
+        """
+        idx = self.locate_range(entry_index)
+        if idx is None:
+            return default
+        return RNTupleAttributeRow(self, idx, self.ranges[idx])
+
+    def __repr__(self):
+        return (
+            f"<RNTupleAttributeSet {self._name!r} "
+            f"({len(self)} attributes, {self.num_entries} entries) "
+            f"at 0x{id(self):012x}>"
+        )
 
 
 def _filter_name_deep(filter_name, hasfields, field):
     shallow = name = field.name
     if filter_name(name):
         return True
-    while field is not hasfields:
+    stopper = getattr(hasfields, "_field_root", hasfields)
+    while field is not stopper:
         field = field.parent
         # the spelling ``keys()`` shows: a collection's anonymous item field adds no segment
-        if field is not hasfields and not (field.is_anonymous or field.in_variant):
+        if field is not stopper and not (field.is_anonymous or field.in_variant):
             name = field.name + "." + name
     if name != shallow and filter_name(name):
         return True
