@@ -8,6 +8,8 @@ that get auto-detected by :doc:`uproot.behavior.behavior_of`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"importlib"}
+
 import importlib
 import pkgutil
 

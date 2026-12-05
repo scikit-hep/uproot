@@ -21,6 +21,20 @@ Thus, the structure of the cascade tree must be carefully laid out.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "datetime",
+    "math",
+    "numpy",
+    "uproot.compression",
+    "uproot.const",
+    "uproot.models.TList",
+    "uproot.reading",
+    "uproot.serialization",
+    "uproot.source.chunk",
+    "uproot.source.cursor",
+    "uproot.streamers",
+}
+
 import datetime
 import math
 import os.path

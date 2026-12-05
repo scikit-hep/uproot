@@ -1,5 +1,18 @@
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "concurrent.futures",
+    "functools",
+    "glob",
+    "math",
+    "numpy",
+    "socket",
+    "uproot.behaviors.RNTuple",
+    "uproot.behaviors.TBranch",
+    "uproot.source.chunk",
+}
+
 import functools
 import glob
 import math
