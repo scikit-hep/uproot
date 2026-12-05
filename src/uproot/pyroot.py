@@ -22,6 +22,8 @@ that Uproot is writing (regardless of whether Uproot could read such objects).
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy", "uuid"}
+
 import threading
 import uuid
 

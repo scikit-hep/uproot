@@ -44,3 +44,10 @@ repos:
       - id: zizmor
         files: ^\.github
         args: [--persona=pedantic]
+
+  - repo: https://github.com/henryiii/flake8-lazy
+    rev: 902f401b8bf051ff7e0acb03c4bee38005204859  # frozen: v1.0.0
+    hooks:
+      - id: flake8-lazy
+        args: [--apply=set]
+        files: ^src/

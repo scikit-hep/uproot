@@ -6,6 +6,8 @@ This module defines the behavior of ``TProfile3D``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import numpy
 
 import uproot

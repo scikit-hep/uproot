@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+__lazy_modules__ = {"fsspec", "fsspec.core", "math", "typing"}
+
 import math
 from typing import Any
 

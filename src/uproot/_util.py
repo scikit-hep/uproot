@@ -7,6 +7,24 @@ and may be changed without notice.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "collections.abc",
+    "datetime",
+    "fsspec",
+    "glob",
+    "itertools",
+    "numbers",
+    "packaging.version",
+    "pathlib",
+    "typing",
+    "uproot.source.chunk",
+    "uproot.source.fsspec",
+    "uproot.source.object",
+    "urllib.parse",
+    "warnings",
+}
+
 import datetime
 import glob
 import itertools
