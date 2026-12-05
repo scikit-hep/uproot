@@ -542,7 +542,8 @@ def _resolve_entries(
         if found is not None:
             tree, branch = _leaf_to_tree(found)
             branch = None if branch is None else branch.name
-            file_path, tree_path = tree.file.file_path, tree.object_path
+            # the path as listed: a directory shared by two spellings was opened under the first
+            tree_path = tree.object_path
         elif object_path == first_path and leaf is not None:
             tree_path, branch = object_path.rpartition("/")[0], leaf
         else:
