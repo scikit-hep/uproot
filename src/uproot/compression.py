@@ -262,8 +262,9 @@ class _DecompressLZ4:
 class LZ4(Compression, _DecompressLZ4):
     """
     Args:
-        level (int, 0-9): Compression level: 0 is uncompressed, 1 is minimally
-            compressed, and 9 is maximally compressed.
+        level (int, 0-12): Compression level: 0 is uncompressed, 1 is minimally
+            compressed, and 12 is maximally compressed. Currently, every level
+            other than 0 compresses the same, with LZ4's fast compressor.
 
     Represents the LZ4 compression algorithm.
 
@@ -312,8 +313,11 @@ class _DecompressZSTD:
 class ZSTD(Compression, _DecompressZSTD):
     """
     Args:
-        level (int, 0-9): Compression level: 0 is uncompressed, 1 is minimally
-            compressed, and 9 is maximally compressed.
+        level (int, 0-11): ROOT compression level: 0 is uncompressed, 1 is
+            minimally compressed, and 11 is maximally compressed. The level is
+            stored as given (``ZSTD(5)`` is ROOT's ``505``) and, as in ROOT,
+            doubled for Zstandard, so ``ZSTD(5)`` compresses at Zstandard level
+            10 (see :ref:`uproot.compression.ZSTD.backend_level`).
 
     Represents the ZSTD compression algorithm.
 
@@ -328,8 +332,9 @@ class ZSTD(Compression, _DecompressZSTD):
     @property
     def level(self):
         """
-        The compression level: 0 is uncompressed, 1 is minimally compressed, and
-        22 is maximally compressed.
+        The ROOT compression level: 0 is uncompressed, 1 is minimally
+        compressed, and 11 is maximally compressed. It is doubled for Zstandard
+        (see :ref:`uproot.compression.ZSTD.backend_level`).
         """
         return self._level
 
@@ -341,9 +346,19 @@ class ZSTD(Compression, _DecompressZSTD):
             raise ValueError("Compression level must be between 0 and 22 (inclusive)")
         self._level = int(value)
 
+    @property
+    def backend_level(self) -> int:
+        """
+        The level handed to the ZSTD implementation.
+
+        ROOT doubles the stored level and caps it at 22 (see ``ZipZSTD.cxx``),
+        so a file written with ``505`` compresses at backend level 10.
+        """
+        return min(2 * self._level, 22)
+
     def compress(self, data: bytes) -> bytes:
         zstd = cramjam.zstd
-        return zstd.compress(data, level=self._level)
+        return zstd.compress(data, level=self.backend_level)
 
 
 algorithm_codes = {

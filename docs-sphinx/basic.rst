@@ -1071,6 +1071,14 @@ Empty directories can be made with the :ref:`uproot.writing.writable.WritableDir
     * profile plots: TProfile, TProfile2D, TProfile3D
     * NumPy histograms created with `np.histogram <https://numpy.org/doc/stable/reference/generated/numpy.histogram.html>`__, `np.histogram2d <https://numpy.org/doc/stable/reference/generated/numpy.histogram2d.html>`__, and `np.histogramdd <https://numpy.org/doc/stable/reference/generated/numpy.histogramdd.html>`__ with 3 dimensions or fewer
     * histograms that satisfy the `Universal Histogram Interface <https://uhi.readthedocs.io/>`__ (UHI) with 3 dimensions or fewer; this includes `boost-histogram <https://boost-histogram.readthedocs.io/>`__ and `hist <https://hist.readthedocs.io/>`__
+    * boost-histogram and hist histograms with ``Mean`` or ``WeightedMean`` storage, written as TProfile (1 dimension only), with some limitations:
+
+      * ``Mean`` storage does not track the sum of squared weights, so use ``WeightedMean`` if you fill with weights.
+      * ``WeightedMean`` storage does not track the number of fills, so ``GetEntries()`` in ROOT is the sum of weights.
+      * Neither keeps the filled x values, so ROOT's ``GetMean(1)`` and ``GetStdDev(1)`` use bin centers.
+      * Neither keeps the sum of weighted values in bins whose weights sum to zero (possible with negative weights), which are written as zero.
+      * Profiles converted from ROOT with ``to_boost`` or ``to_hist`` keep ROOT's statistics in their ``metadata`` for as long as their bins are unchanged. Statistics in ``metadata`` without the ``"bins_fingerprint"`` that ``to_boost`` and ``to_hist`` add (set by hand, or by older versions of Uproot) are written as they are, even if the bins have changed.
+
     * PyROOT objects
 
 Here is an example using hist:
@@ -1327,6 +1335,8 @@ In addition, each TBranch of the TTree can have a different compression setting:
     >>> file["tree"].compression = {"x": None, "ny": None, "y": uproot.ZLIB(4)}
     >>> file["tree"].compression
     {'x': None, 'ny': None, 'y': ZLIB(4)}
+
+The valid compression levels depend on the algorithm: :doc:`uproot.compression.ZLIB` and :doc:`uproot.compression.LZMA` take 0-9, :doc:`uproot.compression.LZ4` takes 0-12 and :doc:`uproot.compression.ZSTD` takes 0-11. For ZSTD, the level is ROOT's level: it is stored as given (``uproot.ZSTD(5)`` is ROOT's ``505``, ROOT's default for RNTuple) and, as in ROOT, doubled for Zstandard, so ``uproot.ZSTD(5)`` compresses at Zstandard level 10. For LZ4, every level other than 0 currently compresses the same, with LZ4's fast compressor.
 
 Changes to the compression setting only affect TBaskets written after the change (with :ref:`uproot.writing.writable.WritableTree.extend`; see above).
 
