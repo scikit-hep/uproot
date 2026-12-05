@@ -244,11 +244,6 @@ def to_writable(obj):
                 if fSumw2 is not None:
                     fSumw2 = fSumw2.astype(">f8")
 
-        # ROOT has TH1/TH2/TH3 classes only for these types, so others, such as
-        # 64-bit or unsigned integers, are written as doubles (TH1D/TH2D/TH3D)
-        if (data.dtype.kind, data.dtype.itemsize) not in _TH_DATA_TYPES:
-            data = data.astype(">f8")
-
         # we're assuming the PlottableHistogram ensures data.shape == weights.shape
         if fSumw2 is not None:
             assert data.shape == fSumw2.shape
@@ -750,10 +745,6 @@ def to_writable(obj):
         )
 
 
-# (dtype kind, itemsize) of the bin contents that TH1C/S/I/F/D (and TH2*, TH3*) store
-_TH_DATA_TYPES = {("i", 1), ("i", 2), ("i", 4), ("f", 4), ("f", 8)}
-
-
 def _axis_edges_and_labels(axis, boost_histogram):
     """
     Returns the bin edges (as float64) and the TAxis labels (or None) of a
@@ -967,7 +958,7 @@ def to_TArray(data):
     """
     Args:
         data (numpy.ndarray): The array to convert to big-endian and wrap as
-            TArrayC, TArrayS, TArrayI, TArrayL, TArrayF, or TArrayD, depending
+            TArrayC, TArrayS, TArrayI, TArrayL64, TArrayF, or TArrayD, depending
             on its dtype.
 
     This function is for developers to create TArray objects that can be
@@ -982,7 +973,7 @@ def to_TArray(data):
         ("i", 1): uproot.models.TArray.Model_TArrayC,
         ("i", 2): uproot.models.TArray.Model_TArrayS,
         ("i", 4): uproot.models.TArray.Model_TArrayI,
-        ("i", 8): uproot.models.TArray.Model_TArrayL,
+        ("i", 8): uproot.models.TArray.Model_TArrayL64,
         ("f", 4): uproot.models.TArray.Model_TArrayF,
         ("f", 8): uproot.models.TArray.Model_TArrayD,
     }.get((data.dtype.kind, data.dtype.itemsize))
@@ -996,6 +987,23 @@ def to_TArray(data):
     tarray._members["fN"] = len(data)
     tarray._data = data.astype(data.dtype.newbyteorder(">"))
     return tarray
+
+
+def _signed_bin_contents(data):
+    """
+    Returns histogram bin contents with unsigned integers changed to a signed
+    type that holds all of their values, since ROOT has no unsigned histograms.
+    """
+    if not isinstance(data, numpy.ndarray) or data.dtype.kind != "u":
+        return data
+    if data.dtype.itemsize < 8:
+        return data.astype(f"i{2 * data.dtype.itemsize}")
+    if data.size > 0 and data.max() > numpy.iinfo(numpy.int64).max:
+        raise ValueError(
+            "histogram bin contents of dtype uint64 above 2**63 - 1 do not fit "
+            "in TH1L, TH2L or TH3L; convert them to float64 to write TH1D, TH2D or TH3D"
+        )
+    return data.astype(numpy.int64)
 
 
 def to_TAxis(
@@ -1243,7 +1251,7 @@ def to_TH1x(
     if isinstance(data, uproot.models.TArray.Model_TArray):
         tarray_data = data
     else:
-        tarray_data = to_TArray(data)
+        tarray_data = to_TArray(_signed_bin_contents(data))
 
     if fSumw2 is None:
         tarray_fSumw2 = to_TArray(numpy.array([], dtype=numpy.float64))
@@ -1305,6 +1313,8 @@ def to_TH1x(
         cls = uproot.models.TH.Model_TH1S_v3
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH1I_v3
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH1L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH1F_v3
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
@@ -1469,6 +1479,8 @@ def to_TH2x(
         cls = uproot.models.TH.Model_TH2S_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH2I_v4
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH2L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH2F_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
@@ -1647,6 +1659,8 @@ def to_TH3x(
         cls = uproot.models.TH.Model_TH3S_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH3I_v4
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH3L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH3F_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
