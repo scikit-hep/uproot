@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import queue
+import sys
 import threading
 from abc import ABC, abstractmethod
 
@@ -270,11 +271,13 @@ class ThreadPoolExecutor(Executor):
         # submit holds the same lock while it checks _closed and enqueues, so
         # no task can land behind a sentinel, where no worker would reach it
         with self._shutdown_lock:
-            self._closed = True
-            for _ in self._workers:
-                self._work_queue.put(None)
-        for worker in self._workers:
-            worker.join()
+            if not self._closed:
+                self._closed = True
+                for _ in self._workers:
+                    self._work_queue.put(None)
+        if wait and not sys.is_finalizing():
+            for worker in self._workers:
+                worker.join()
 
 
 ##################### use-case 3: worker-bound resources for I/O
