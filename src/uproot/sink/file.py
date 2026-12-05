@@ -71,7 +71,14 @@ class FileSink:
 
             truncate = mode == "recreate"
         else:
-            fs, path = fsspec.core.url_to_fs(urlpath_or_file_like, **storage_options)
+            urlpath_or_file_like = uproot._util.regularize_path(urlpath_or_file_like)
+            if uproot._util.is_local_path(urlpath_or_file_like):
+                fs = fsspec.filesystem("file", **storage_options)
+                path = fs._strip_protocol(urlpath_or_file_like)
+            else:
+                fs, path = fsspec.core.url_to_fs(
+                    urlpath_or_file_like, **storage_options
+                )
             truncate = False
             if mode == "create":
                 if not self._create_file(fs, path):
