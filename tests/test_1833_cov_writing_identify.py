@@ -264,8 +264,15 @@ TO_TH = {1: to_TH1x, 2: to_TH2x, 3: to_TH3x}
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 def test_histogram_type_of_64bit_integers(ndim):
     data = np.arange(4**ndim, dtype=np.int64)
+    assert TO_TH[ndim](**hist_args(ndim, data)).classname == f"TH{ndim}L"
+
+
+def test_histogram_type_of_a_TArrayL():
+    tarray = uproot.models.TArray.Model_TArrayL.empty()
+    tarray._members["fN"] = 4
+    tarray._data = np.zeros(4, dtype=">i8")
     with pytest.raises(TypeError, match=r"no TH1\* subclasses correspond to TArrayL"):
-        TO_TH[ndim](**hist_args(ndim, data))
+        to_TH1x(**hist_args(1, tarray))
 
 
 def test_histogram_arguments_can_be_models(tmp_path):
