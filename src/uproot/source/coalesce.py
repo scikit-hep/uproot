@@ -7,6 +7,7 @@ Inspired in part by https://github.com/cms-sw/cmssw/blob/master/IOPool/TFileAdap
 
 from __future__ import annotations
 
+import asyncio
 import queue
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -58,11 +59,16 @@ class SliceFuture:
         self._parent.add_done_callback(callback)
 
     def result(self, timeout=None):
-        if uproot._util.wasm:
-            # Pyodide futures don't support timeout
-            result = self._parent.result()
-        else:
-            result = self._parent.result(timeout=timeout)
+        try:
+            if uproot._util.wasm:
+                # Pyodide futures don't support timeout
+                result = self._parent.result()
+            else:
+                result = self._parent.result(timeout=timeout)
+        except (Exception, asyncio.CancelledError) as err:
+            if self._description and not getattr(err, "coalesced_read", False):
+                raise _read_error(err, self._description) from err
+            raise
         item = result[self._s]
         # fsspec's cat_ranges returns exceptions in place of data by default
         if isinstance(item, BaseException):
@@ -162,9 +168,10 @@ def coalesce_requests(
     if config is None:
         config = DEFAULT_CONFIG
     all_requests = [RangeRequest(start, stop, None) for start, stop in ranges]
+    file_path = getattr(source, "_file_path_orig", source.file_path)
     for merged_request in _coalesce(all_requests, config):
         future = submit_fn(merged_request.ranges())
-        merged_request.set_future(future, source.file_path)
+        merged_request.set_future(future, file_path)
 
     def chunkify(req: RangeRequest):
         chunk = uproot.source.chunk.Chunk(source, req.start, req.stop, req.future)
