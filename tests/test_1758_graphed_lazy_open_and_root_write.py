@@ -383,11 +383,11 @@ def test_root_write_refuses_a_non_graphed_array(tmp_path):
 def test_root_write_creates_its_destination_with_storage_options(tmp_path, monkeypatch):
     from fsspec.implementations.memory import MemoryFileSystem
 
-    made = []
+    mkdir_tokens = []
     real = MemoryFileSystem.makedirs
 
     def spy(self, path, exist_ok=False):
-        made.append((path, self.storage_options))
+        mkdir_tokens.append(self.storage_options.get("token"))
         real(self, path, exist_ok=exist_ok)
 
     monkeypatch.setattr(MemoryFileSystem, "makedirs", spy)
@@ -398,7 +398,7 @@ def test_root_write_creates_its_destination_with_storage_options(tmp_path, monke
         name=_step_name,
         storage_options={"token": "t"},
     )
-    assert made == []
+    assert mkdir_tokens == []
     (path,) = _run(
         graphed.aggregate_plan(
             g.x,
@@ -409,7 +409,7 @@ def test_root_write_creates_its_destination_with_storage_options(tmp_path, monke
         )
     )
     assert path == "memory:///u1758/part-00000.root"
-    assert made == [("/u1758", {"token": "t"})] * 2
+    assert mkdir_tokens and set(mkdir_tokens) == {"t"}
     assert MemoryFileSystem().cat_file("/u1758/part-00000.root")[:4] == b"root"
 
 

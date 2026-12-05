@@ -14,6 +14,8 @@ performed to exhaustively discover all cases.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"ast", "numbers", "numpy", "warnings"}
+
 import ast
 import numbers
 import re

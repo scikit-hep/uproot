@@ -10,6 +10,8 @@ error messages containing instructions on how to install the library.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"atexit", "importlib.metadata", "packaging.version", "uproot._util"}
+
 import atexit
 import importlib.metadata
 import os

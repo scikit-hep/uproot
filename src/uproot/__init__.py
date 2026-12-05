@@ -72,6 +72,38 @@ The submodules of Uproot are:
 isort:skip_file
 """
 
+__lazy_modules__ = {
+    "uproot._dask",
+    "uproot._graphed",
+    "uproot._util",
+    "uproot.behavior",
+    "uproot.behaviors.TBranch",
+    "uproot.behaviors.TTree",
+    "uproot.cache",
+    "uproot.compression",
+    "uproot.containers",
+    "uproot.deserialization",
+    "uproot.exceptions",
+    "uproot.interpretation.grouped",
+    "uproot.interpretation.jagged",
+    "uproot.interpretation.numerical",
+    "uproot.interpretation.objects",
+    "uproot.interpretation.strings",
+    "uproot.model",
+    "uproot.pyroot",
+    "uproot.reading",
+    "uproot.source.cursor",
+    "uproot.source.file",
+    "uproot.source.fsspec",
+    "uproot.source.futures",
+    "uproot.source.http",
+    "uproot.source.object",
+    "uproot.source.xrootd",
+    "uproot.version",
+    "uproot.writing",
+    "uproot.writing.interpret",
+}
+
 from uproot.version import __version__
 import uproot.const
 import uproot.extras
