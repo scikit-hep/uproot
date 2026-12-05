@@ -281,40 +281,25 @@ class AsDtype(Numerical):
 
     @property
     def cache_key(self):
-        def form(dtype, name):
+        def form(dtype, suffix=""):
             d, s = _dtype_shape(dtype)
-            return "{}{}{}({}{})".format(
-                _numpy_byteorder_to_cache_key[d.byteorder],
-                d.kind,
-                d.itemsize,
-                ",".join(repr(x) for x in s),
-                name,
-            )
-
-        if self.from_dtype.names is None:
-            from_dtype = form(self.from_dtype, "")
-        else:
-            from_dtype = (
-                "["
-                + ",".join(
-                    form(self.from_dtype[n], "," + repr(n))
-                    for n in self.from_dtype.names
+            if d.names is None:
+                return "{}{}{}({}{})".format(
+                    _numpy_byteorder_to_cache_key[d.byteorder],
+                    d.kind,
+                    d.itemsize,
+                    ",".join(repr(x) for x in s),
+                    suffix,
                 )
-                + "]"
+            fields = ",".join(
+                form(d.fields[n][0], f",{n!r}@{d.fields[n][1]}") for n in d.names
             )
+            shape = ",".join(repr(x) for x in s)
+            if shape or suffix:
+                return f"[{fields}]:{d.itemsize}({shape}{suffix})"
+            return f"[{fields}]:{d.itemsize}"
 
-        if self.to_dtype.names is None:
-            to_dtype = form(self.to_dtype, "")
-        else:
-            to_dtype = (
-                "["
-                + ",".join(
-                    form(self.to_dtype[n], "," + repr(n)) for n in self.to_dtype.names
-                )
-                + "]"
-            )
-
-        return f"{type(self).__name__}({from_dtype},{to_dtype})"
+        return f"{type(self).__name__}({form(self.from_dtype)},{form(self.to_dtype)})"
 
     @property
     def typename(self):
