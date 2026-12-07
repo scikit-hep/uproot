@@ -1336,6 +1336,8 @@ In addition, each TBranch of the TTree can have a different compression setting:
     >>> file["tree"].compression
     {'x': None, 'ny': None, 'y': ZLIB(4)}
 
+The valid compression levels depend on the algorithm: :doc:`uproot.compression.ZLIB` and :doc:`uproot.compression.LZMA` take 0-9, :doc:`uproot.compression.LZ4` takes 0-12 and :doc:`uproot.compression.ZSTD` takes 0-11. For ZSTD, the level is ROOT's level: it is stored as given (``uproot.ZSTD(5)`` is ROOT's ``505``, ROOT's default for RNTuple) and, as in ROOT, doubled for Zstandard, so ``uproot.ZSTD(5)`` compresses at Zstandard level 10. For LZ4, every level other than 0 currently compresses the same, with LZ4's fast compressor.
+
 Changes to the compression setting only affect TBaskets written after the change (with :ref:`uproot.writing.writable.WritableTree.extend`; see above).
 
 Writing RNTuples
