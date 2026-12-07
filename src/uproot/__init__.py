@@ -184,6 +184,7 @@ import uproot.models.TGraph
 import uproot.models.TEfficiency
 import uproot.models.TMatrixT
 import uproot.models.TTime
+import uproot.streamers
 
 from uproot.models.TTree import num_entries
 

@@ -32,7 +32,6 @@ __lazy_modules__ = {
     "uproot.serialization",
     "uproot.source.chunk",
     "uproot.source.cursor",
-    "uproot.streamers",
 }
 
 import datetime
