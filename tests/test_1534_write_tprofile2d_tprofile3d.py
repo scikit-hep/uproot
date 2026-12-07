@@ -52,8 +52,8 @@ def test_issue_1534_wiso_reproducer(tmp_path):
         hist.axis.Regular(100, 0.0, 10.0),
         storage=hist.storage.Mean(),
     )
-    h.fill(10, 2.5, sample=5.0)
-    h.fill(20, 7.5, sample=15.0)
+    h.fill([10], [2.5], sample=[5.0])
+    h.fill([20], [7.5], sample=[15.0])
 
     with uproot.recreate(newfile) as fout:
         fout["h"] = h
@@ -230,6 +230,7 @@ def test_tprofile2d_cern_root_roundtrip(tmp_path):
     orig_p2._members["fSumw2"] = numpy.array([])
     b2_fallback = orig_p2.to_boost()
     assert b2_fallback.values().shape == (2, 3)
+    numpy.testing.assert_allclose(b2_fallback.values(), orig_p2.values())
 
 
 def test_tprofile3d_cern_root_roundtrip(tmp_path):
@@ -278,6 +279,7 @@ def test_tprofile3d_cern_root_roundtrip(tmp_path):
     orig_p3._members["fSumw2"] = numpy.array([])
     b3_fallback = orig_p3.to_boost()
     assert b3_fallback.values().shape == (2, 3, 4)
+    numpy.testing.assert_allclose(b3_fallback.values(), orig_p3.values())
 
 
 def test_recreate_copy_tprofile2d_and_3d(tmp_path):
@@ -788,111 +790,206 @@ def test_tprofile2d_3d_labeled_axes_underflow_and_coords(tmp_path, ndim):
     assert rt.member("fTsumwy") == pytest.approx(2.0 * 0.5)
 
 
-def test_tprofile2d_3d_pyroot_parity(tmp_path):
-    ROOT = pytest.importorskip("ROOT")
-    rng = numpy.random.default_rng(42)
+class _AxisSpec:
+    """A hist axis and its ROOT equivalent, filled at bin centers or in flow bins."""
 
-    for ndim in (2, 3):
-        for storage in ("Mean", "WeightedMean"):
-            axes = [
-                hist.axis.Regular(3, 0.0, 3.0),
-                hist.axis.Variable([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
-            ]
-            if ndim == 3:
-                axes.append(hist.axis.Regular(7, 0.0, 7.0))
-            h = hist.Hist(*axes, storage=getattr(hist.storage, storage)())
+    def __init__(self, hist_axis, edges, hist_coords, labels=None):
+        self.hist_axis = hist_axis
+        self.edges = numpy.asarray(edges, dtype=numpy.float64)
+        self.labels = labels
+        # maps bin index (-1 = underflow, n = overflow) to the hist fill coordinate
+        self.hist_coords = hist_coords
 
-            xs = rng.uniform(-0.5, 3.5, 300)
-            ys = rng.uniform(-0.5, 5.5, 300)
-            zs = rng.uniform(-0.5, 7.5, 300)
-            vals = rng.normal(5.0, 2.0, 300)
-            ws = (
-                rng.uniform(-1.0, 2.0, 300)
-                if storage == "WeightedMean"
-                else numpy.ones(300)
+    @property
+    def nbins(self):
+        return len(self.edges) - 1
+
+    def indices(self):
+        traits = self.hist_axis.traits
+        return list(range(-1 if traits.underflow else 0, self.nbins)) + (
+            [self.nbins] if traits.overflow else []
+        )
+
+    def root_coord(self, index):
+        if index < 0:
+            return self.edges[0] - 0.5
+        if index >= self.nbins:
+            return self.edges[-1] + 0.5
+        return 0.5 * (self.edges[index] + self.edges[index + 1])
+
+
+def _regular(n, lo, hi, flow=True):
+    edges = numpy.linspace(lo, hi, n + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    coords = {-1: lo - 0.5, n: hi + 0.5, **dict(enumerate(centers))}
+    return _AxisSpec(
+        hist.axis.Regular(n, lo, hi, underflow=flow, overflow=flow), edges, coords
+    )
+
+
+def _variable(edges):
+    edges = numpy.asarray(edges, dtype=numpy.float64)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    n = len(centers)
+    coords = {-1: edges[0] - 0.5, n: edges[-1] + 0.5, **dict(enumerate(centers))}
+    return _AxisSpec(hist.axis.Variable(edges), edges, coords)
+
+
+def _integer(lo, hi):
+    n = hi - lo
+    coords = {-1: lo - 1, n: hi, **{i: lo + i for i in range(n)}}
+    return _AxisSpec(hist.axis.Integer(lo, hi), numpy.arange(lo, hi + 1), coords)
+
+
+def _category(values, other):
+    axis = (
+        hist.axis.StrCategory(values)
+        if isinstance(values[0], str)
+        else hist.axis.IntCategory(values)
+    )
+    n = len(values)
+    coords = {n: other, **dict(enumerate(values))}
+    return _AxisSpec(axis, numpy.arange(n + 1), coords, labels=[str(v) for v in values])
+
+
+_PYROOT_AXES = {
+    "regular-variable": lambda: [
+        _regular(3, 0.0, 3.0),
+        _variable([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
+        _regular(7, 0.0, 7.0),
+    ],
+    "categories-integer-noflow": lambda: [
+        _category([10, 20, 30], 99),
+        _integer(-2, 3),
+        _regular(7, 0.0, 7.0, flow=False),
+    ],
+    "noflow-strcategory-integer": lambda: [
+        _regular(3, 0.0, 3.0, flow=False),
+        _category(["a", "b", "c", "d", "e"], "zz"),
+        _integer(0, 7),
+    ],
+}
+
+
+def _fill_pyroot_pair(ROOT, ndim, storage, axes_name, seed=42, nfills=300):
+    """Fill the same data into a hist object and an equivalent ROOT profile."""
+    rng = numpy.random.default_rng(seed)
+    specs = _PYROOT_AXES[axes_name]()[:ndim]
+    h = hist.Hist(
+        *(s.hist_axis for s in specs), storage=getattr(hist.storage, storage)()
+    )
+
+    cls = ROOT.TProfile2D if ndim == 2 else ROOT.TProfile3D
+    args = []
+    for s in specs:
+        args.extend([s.nbins, s.edges])
+    ref = cls(f"ref_{ndim}_{storage}_{axes_name}", "", *args)
+    ref.SetDirectory(ROOT.nullptr)
+    if storage == "WeightedMean":
+        ref.Sumw2()
+
+    indices = [rng.choice(s.indices(), nfills) for s in specs]
+    values = rng.normal(5.0, 2.0, nfills)
+    weights = (
+        # continuous, so that no bin's weights sum exactly to zero, which
+        # boost-histogram can't represent (tested separately above)
+        rng.uniform(-1.0, 2.0, nfills)
+        if storage == "WeightedMean"
+        else numpy.ones(nfills)
+    )
+
+    hist_coords = [[s.hist_coords[i] for i in idx] for s, idx in zip(specs, indices)]
+    if storage == "WeightedMean":
+        h.fill(*hist_coords, sample=values, weight=weights)
+    else:
+        h.fill(*hist_coords, sample=values)
+    for k in range(nfills):
+        coords = [float(s.root_coord(idx[k])) for s, idx in zip(specs, indices)]
+        ref.Fill(*coords, float(values[k]), float(weights[k]))
+
+    root_axes = [ref.GetXaxis(), ref.GetYaxis(), ref.GetZaxis()]
+    for s, root_axis in zip(specs, root_axes):
+        for i, label in enumerate(s.labels or []):
+            root_axis.SetBinLabel(i + 1, label)
+
+    return h, ref
+
+
+def _assert_same_bins(ROOT, got, expected):
+    assert got.GetNcells() == expected.GetNcells()
+    for option in ("", "s", "i", "g"):
+        got.SetErrorOption(option)
+        expected.SetErrorOption(option)
+        for b in range(expected.GetNcells()):
+            assert got.GetBinContent(b) == pytest.approx(
+                expected.GetBinContent(b), rel=1e-6, abs=1e-9
             )
+            assert got.GetBinError(b) == pytest.approx(
+                expected.GetBinError(b), rel=1e-6, abs=1e-6, nan_ok=True
+            ), f"bin {b}, error option {option!r}"
+            assert got.GetBinEntries(b) == pytest.approx(
+                expected.GetBinEntries(b), rel=1e-6, abs=1e-9
+            )
+            assert got.GetBinEffectiveEntries(b) == pytest.approx(
+                expected.GetBinEffectiveEntries(b), rel=1e-6, abs=1e-9
+            )
+    got.SetErrorOption("")
+    expected.SetErrorOption("")
 
-            xedges = numpy.asarray(axes[0].edges, dtype=numpy.float64)
-            yedges = numpy.asarray(axes[1].edges, dtype=numpy.float64)
-            if ndim == 2:
-                h.fill(xs, ys, sample=vals, weight=ws)
-                ref = ROOT.TProfile2D(
-                    f"ref2_{storage}",
-                    "",
-                    3,
-                    xedges,
-                    5,
-                    yedges,
-                )
-            else:
-                zedges = numpy.asarray(axes[2].edges, dtype=numpy.float64)
-                h.fill(xs, ys, zs, sample=vals, weight=ws)
-                ref = ROOT.TProfile3D(
-                    f"ref3_{storage}",
-                    "",
-                    3,
-                    xedges,
-                    5,
-                    yedges,
-                    7,
-                    zedges,
-                )
-            ref.SetDirectory(ROOT.nullptr)
-            if storage == "WeightedMean":
-                ref.Sumw2()
-            for i in range(len(xs)):
-                if ndim == 2:
-                    ref.Fill(float(xs[i]), float(ys[i]), float(vals[i]), float(ws[i]))
-                else:
-                    ref.Fill(
-                        float(xs[i]),
-                        float(ys[i]),
-                        float(zs[i]),
-                        float(vals[i]),
-                        float(ws[i]),
-                    )
 
-            # Compare ROOT->uproot->boost->ROOT roundtrip on ref directly
-            u_ref = _root_write_and_read(ROOT, tmp_path, ref, f"root_{ndim}_{storage}")
-            with warnings.catch_warnings():
-                warnings.filterwarnings(
-                    "ignore", "some bins have a negative sum", UserWarning
-                )
-                warnings.filterwarnings(
-                    "ignore", "some bins have a zero sum", UserWarning
-                )
-                h_rt = u_ref.to_hist()
-            q = _root_read(ROOT, tmp_path, h_rt, f"q_{ndim}_{storage}")
-            for b in range(ref.GetNcells()):
-                assert q.GetBinContent(b) == pytest.approx(
-                    ref.GetBinContent(b), rel=1e-6, abs=1e-9
-                )
-                assert q.GetBinError(b) == pytest.approx(
-                    ref.GetBinError(b), rel=1e-6, abs=1e-6, nan_ok=True
-                )
-                assert q.GetBinEffectiveEntries(b) == pytest.approx(
-                    ref.GetBinEffectiveEntries(b), rel=1e-6, abs=1e-9
-                )
-            assert q.GetEffectiveEntries() == pytest.approx(ref.GetEffectiveEntries())
-            assert q.GetEntries() == pytest.approx(ref.GetEntries())
-            for ax in (1, 2, 3):
-                assert q.GetMean(ax) == pytest.approx(ref.GetMean(ax))
-                assert q.GetStdDev(ax) == pytest.approx(ref.GetStdDev(ax))
-            nstats = 9 if ndim == 2 else 13
-            ref_stats = numpy.zeros(nstats, dtype=numpy.float64)
-            q_stats = numpy.zeros(nstats, dtype=numpy.float64)
-            ref.GetStats(ref_stats)
-            q.GetStats(q_stats)
-            assert q_stats == pytest.approx(ref_stats)
+def _assert_same_stats(got, expected, ndim, entries=True):
+    if entries:
+        assert got.GetEntries() == pytest.approx(expected.GetEntries())
+    assert got.GetEffectiveEntries() == pytest.approx(expected.GetEffectiveEntries())
+    for ax in (1, 2, 3):
+        assert got.GetMean(ax) == pytest.approx(expected.GetMean(ax))
+        assert got.GetStdDev(ax) == pytest.approx(expected.GetStdDev(ax))
+    nstats = 9 if ndim == 2 else 13
+    got_stats = numpy.zeros(nstats, dtype=numpy.float64)
+    expected_stats = numpy.zeros(nstats, dtype=numpy.float64)
+    got.GetStats(got_stats)
+    expected.GetStats(expected_stats)
+    assert got_stats == pytest.approx(expected_stats)
 
-            # Verify Merge/Add after empty-bin WeightedMean roundtrip produces no inf
-            if storage == "WeightedMean":
-                q.Add(ref)
-                assert numpy.isfinite(q.GetBinError(0))
-                assert numpy.isfinite(q.GetBinError(1))
 
-            # Verify uproot writing fresh hist reproduces contents and flow entries
-            u_written = _root_read(ROOT, tmp_path, h, f"fresh_{ndim}_{storage}")
-            assert numpy.isfinite(u_written.GetBinError(0))
-            if storage == "Mean":
-                assert u_written.GetEntries() == ref.GetEntries()
+def _assert_add_and_merge(ROOT, got, ref, ndim):
+    expected = ref.Clone(f"{ref.GetName()}_sum")
+    expected.Add(ref)
+
+    added = got.Clone(f"{got.GetName()}_added")
+    added.Add(ref)
+    _assert_same_bins(ROOT, added, expected)
+
+    merged = got.Clone(f"{got.GetName()}_merged")
+    others = ROOT.TList()
+    others.Add(ref)
+    merged.Merge(others)
+    _assert_same_bins(ROOT, merged, expected)
+    _assert_same_stats(merged, expected, ndim, entries=False)
+
+
+@pytest.mark.parametrize("axes_name", list(_PYROOT_AXES))
+@pytest.mark.parametrize("storage", ["Mean", "WeightedMean"])
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_tprofile2d_3d_pyroot_parity(tmp_path, ndim, storage, axes_name):
+    ROOT = pytest.importorskip("ROOT")
+    h, ref = _fill_pyroot_pair(ROOT, ndim, storage, axes_name)
+    name = f"{ndim}_{storage}_{axes_name}"
+
+    # hist -> uproot -> ROOT agrees with the same data filled in ROOT
+    written = _root_read(ROOT, tmp_path, h, f"fresh_{name}")
+    _assert_same_bins(ROOT, written, ref)
+    # TODO: fEntries for WeightedMean is the sum of weights, not the number of fills
+    _assert_same_stats(written, ref, ndim, entries=storage == "Mean")
+    _assert_add_and_merge(ROOT, written, ref, ndim)
+
+    # ROOT -> uproot -> hist -> uproot -> ROOT reproduces the original
+    u_ref = _root_write_and_read(ROOT, tmp_path, ref, f"root_{name}")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "some bins have a negative sum", UserWarning)
+        warnings.filterwarnings("ignore", "some bins have a zero sum", UserWarning)
+        h_rt = u_ref.to_hist()
+    roundtrip = _root_read(ROOT, tmp_path, h_rt, f"q_{name}")
+    _assert_same_bins(ROOT, roundtrip, ref)
+    _assert_same_stats(roundtrip, ref, ndim)
+    _assert_add_and_merge(ROOT, roundtrip, ref, ndim)
