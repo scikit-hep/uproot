@@ -109,6 +109,49 @@ def test_redirect_cycle_is_an_error(reader):
     assert len(server.requests) == max_redirects + 1
 
 
+@pytest.mark.parametrize("reader", READERS.values(), ids=READERS.keys())
+def test_credentials_in_the_location_are_sent_to_its_origin(reader):
+    read, method, respond = reader
+    with serve(**answer(method, respond)) as target:
+        with serve(
+            **answer(method, respond_status(302, Location=with_credentials(target.url)))
+        ) as server:
+            assert read(server.url)
+
+    assert [x[2].get("Authorization") for x in server.requests] == [None]
+    assert [x[2].get("Authorization") for x in target.requests] == [TOKEN]
+
+
+def answer_garbage(handler):
+    # http.client closes the connection itself on a ConnectionError, not on this
+    handler.wfile.write(b"garbage\r\n\r\n")
+    handler.close_connection = True
+
+
+@pytest.mark.parametrize("reader", READERS.values(), ids=READERS.keys())
+def test_failed_redirect_closes_its_connection(reader):
+    # nothing_is_left_open turns an unclosed connection into an error
+    read, method, _ = reader
+    with serve(**answer(method, answer_garbage)) as target:
+        with serve(
+            **answer(method, respond_status(302, Location=target.url))
+        ) as server:
+            with pytest.raises(http.client.BadStatusLine):
+                read(server.url)
+
+
+@pytest.mark.parametrize("reader", READERS.values(), ids=READERS.keys())
+def test_location_with_an_invalid_port_is_an_http_error(reader):
+    read, method, _ = reader
+    location = "http://localhost:99999/file.root"
+    with serve(**answer(method, respond_status(302, Location=location))) as server:
+        with pytest.raises(
+            http.client.HTTPException,
+            match=f"invalid location {location!r}.*\nfor URL {server.url}",
+        ):
+            read(server.url)
+
+
 def test_origin():
     parse = urllib.parse.urlparse
     assert _origin(parse("https://Example.org/a")) == _origin(

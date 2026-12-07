@@ -118,7 +118,7 @@ def follow_redirects(
     response of the first request that is not redirected. A relative
     ``Location`` is resolved against the URL that was redirected. The
     ``Authorization`` header is not sent to a different origin (scheme, host
-    and port).
+    and port); a username and password in the ``Location`` are sent to it.
     """
     num_redirects = 0
     while 300 <= response.status < 400:
@@ -139,13 +139,25 @@ for URL {file_path}"""
         num_redirects += 1
 
         redirect_url = urlparse(urllib.parse.urljoin(parsed_url.geturl(), location))
-        if _origin(redirect_url) != _origin(parsed_url):
+        try:
+            same_origin = _origin(redirect_url) == _origin(parsed_url)
+        except ValueError as err:  # a port that is not a number in 0-65535
+            raise http.client.HTTPException(
+                f"""remote server redirected to an invalid location {location!r}: {err}
+for URL {file_path}"""
+            ) from err
+        if not same_origin:
             headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+        headers = {**headers, **basic_auth_headers(redirect_url)}
         parsed_url = redirect_url
 
         connection = make_connection(parsed_url, timeout)
-        connection.request(method, full_path(parsed_url), headers=headers)
-        response = connection.getresponse()
+        try:
+            connection.request(method, full_path(parsed_url), headers=headers)
+            response = connection.getresponse()
+        except BaseException:
+            connection.close()
+            raise
 
     return connection, response
 
