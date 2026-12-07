@@ -273,6 +273,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
         self._trees = {}
         self._ntuples = {}
+        self._root_directory = None
         self._tree_basket_seeks_cache = None
 
     def __repr__(self):
@@ -429,7 +430,11 @@ class WritableFile(uproot.reading.CommonFileMethods):
         """
         The root (first) directory in the file as a :doc:`uproot.writing.writable.WritableDirectory`.
         """
-        return WritableDirectory((), self, self._cascading.rootdirectory)
+        if self._root_directory is None:
+            self._root_directory = WritableDirectory(
+                (), self, self._cascading.rootdirectory
+            )
+        return self._root_directory
 
     def update_streamers(self, streamers):
         """
@@ -615,6 +620,23 @@ def _iter_all_keys(file_obj):
             dirs.append(d._subdir(dk))
 
 
+def _mark_directory_deleted(directory):
+    directory._deleted = True
+    for key in directory._cascading.data._keys:
+        if key.classname.string in ("TDirectory", "TDirectoryFile"):
+            sub = directory._subdirs.pop(key.seek_location, None)
+            if sub is not None:
+                _mark_directory_deleted(sub)
+        else:
+            for handles in (directory._file._trees, directory._file._ntuples):
+                handle = handles.pop(key.seek_location, None)
+                if handle is not None:
+                    handle._deleted = True
+    for sub in list(directory._subdirs.values()):
+        _mark_directory_deleted(sub)
+    directory._subdirs.clear()
+
+
 def _collect_tree_basket_ranges(tree):
     ranges = []
     try:
@@ -755,6 +777,11 @@ class WritableDirectory(MutableMapping):
         self._file = file
         self._cascading = cascading
         self._subdirs = {}
+        self._deleted = False
+
+    def _check_not_deleted(self):
+        if self._deleted:
+            raise ValueError("this TDirectory was deleted")
 
     def __repr__(self):
         return "<WritableDirectory {} at 0x{:012x}>".format(
@@ -839,11 +866,13 @@ class WritableDirectory(MutableMapping):
         self._file.compression = value
 
     def __len__(self):
+        self._check_not_deleted()
         return self._cascading.data.num_keys + sum(
             len(self._subdir(x)) for x in self._cascading.data.dir_keys
         )
 
     def __contains__(self, where):
+        self._check_not_deleted()
         if self._cascading.data.haskey(where):
             return True
         if isinstance(where, str) and (";" in where or "/" in where):
@@ -1028,7 +1057,8 @@ class WritableDirectory(MutableMapping):
 
         Note that this does not read any data from the file.
         """
-        yield from self._iter(
+        self._check_not_deleted()
+        return self._iter(
             "keys",
             recursive=recursive,
             cycle=cycle,
@@ -1060,14 +1090,17 @@ class WritableDirectory(MutableMapping):
         Note that this reads all objects that are selected by ``filter_name``
         and ``filter_classname``.
         """
-        for _, value in self._iter(
-            "items",
-            recursive=recursive,
-            cycle=False,
-            filter_name=filter_name,
-            filter_classname=filter_classname,
-        ):
-            yield value
+        self._check_not_deleted()
+        return (
+            value
+            for _, value in self._iter(
+                "items",
+                recursive=recursive,
+                cycle=False,
+                filter_name=filter_name,
+                filter_classname=filter_classname,
+            )
+        )
 
     def iteritems(
         self,
@@ -1094,7 +1127,8 @@ class WritableDirectory(MutableMapping):
         Note that this reads all objects that are selected by ``filter_name``
         and ``filter_classname``.
         """
-        yield from self._iter(
+        self._check_not_deleted()
+        return self._iter(
             "items",
             recursive=recursive,
             cycle=cycle,
@@ -1126,7 +1160,8 @@ class WritableDirectory(MutableMapping):
 
         Note that this does not read any data from the file.
         """
-        yield from self._iter(
+        self._check_not_deleted()
+        return self._iter(
             "classnames",
             recursive=recursive,
             cycle=cycle,
@@ -1257,16 +1292,19 @@ class WritableDirectory(MutableMapping):
     def __getitem__(self, where):
         if self._file.sink.closed:
             raise ValueError("cannot get data from a closed file")
+        self._check_not_deleted()
         return self._get_del_search(where, True)
 
     def __setitem__(self, where, what):
         if self._file.sink.closed:
             raise ValueError("cannot write data to a closed file")
+        self._check_not_deleted()
         self.update({where: what})
 
     def __delitem__(self, where):
         if self._file.sink.closed:
             raise ValueError("cannot delete data from a closed file")
+        self._check_not_deleted()
         return self._get_del_search(where, False)
 
     def _get(self, name, cycle):
@@ -1854,10 +1892,15 @@ class WritableDirectory(MutableMapping):
             except Exception:
                 self._file._invalidate_tree_basket_seeks_cache()
 
-        for handles in (self._file._trees, self._file._ntuples):
-            handle = handles.pop(key.seek_location, None)
-            if handle is not None:
-                handle._deleted = True
+        if key.classname.string in ("TDirectory", "TDirectoryFile"):
+            sub = self._subdirs.pop(key.seek_location, None)
+            if sub is not None:
+                _mark_directory_deleted(sub)
+        else:
+            for handles in (self._file._trees, self._file._ntuples):
+                handle = handles.pop(key.seek_location, None)
+                if handle is not None:
+                    handle._deleted = True
 
         self._cascading.freesegments.release_many(ranges_to_free)
 
@@ -1870,21 +1913,9 @@ class WritableDirectory(MutableMapping):
 
     def _subdir(self, key):
         name = key.name.string
+        loc = key.seek_location
 
-        if name in self._subdirs:
-            sub = self._subdirs[name]
-            for tree in self._file._trees.values():
-                if (
-                    tree._cascading.directory.key.location
-                    == sub._cascading.key.location
-                    and tree._cascading.directory is not sub._cascading
-                ):
-                    self._subdirs[name] = WritableDirectory(
-                        (*self._path, name), self._file, tree._cascading.directory
-                    )
-                    break
-
-        if name not in self._subdirs:
+        if loc not in self._subdirs:
             raw_bytes = self._file.sink.read(
                 key.seek_location,
                 key.num_bytes + uproot.reading._directory_format_big.size + 18,
@@ -1961,7 +1992,7 @@ class WritableDirectory(MutableMapping):
                 )
                 self._file.sink.flush()
 
-                self._subdirs[name] = WritableDirectory(
+                self._subdirs[loc] = WritableDirectory(
                     (*self._path, name), self._file, subdirectory
                 )
 
@@ -1988,11 +2019,11 @@ class WritableDirectory(MutableMapping):
                     self._cascading.freesegments,
                 )
 
-                self._subdirs[name] = WritableDirectory(
+                self._subdirs[loc] = WritableDirectory(
                     (*self._path, name), self._file, subdirectory
                 )
 
-        return self._subdirs[name]
+        return self._subdirs[loc]
 
     def mkdir(self, name, *, initial_directory_bytes=None):
         """
@@ -2017,6 +2048,7 @@ class WritableDirectory(MutableMapping):
         """
         if self._file.sink.closed:
             raise ValueError("cannot create a TDirectory in a closed file")
+        self._check_not_deleted()
 
         stripped = name.strip("/")
         try:
@@ -2030,17 +2062,18 @@ class WritableDirectory(MutableMapping):
         if key is None:
             if initial_directory_bytes is None:
                 initial_directory_bytes = self._file.initial_directory_bytes
+            cascading = self._cascading.add_directory(
+                self._file.sink,
+                head,
+                initial_directory_bytes,
+                self._file.uuid_function(),
+            )
             directory = WritableDirectory(
                 (*self._path, head),
                 self._file,
-                self._cascading.add_directory(
-                    self._file.sink,
-                    head,
-                    initial_directory_bytes,
-                    self._file.uuid_function(),
-                ),
+                cascading,
             )
-            self._subdirs[head] = directory
+            self._subdirs[cascading.key.location] = directory
 
         elif key.classname.string not in ("TDirectory", "TDirectoryFile"):
             raise TypeError(
@@ -2098,6 +2131,7 @@ in file {self.file_path} in directory {self.path}"""
         """
         if self._file.sink.closed:
             raise ValueError("cannot create a TTree in a closed file")
+        self._check_not_deleted()
 
         # If data is provided, create an empty TTree and then extend it
         branch_types_or_data = _regularize_input_type_to_dict(branch_types_or_data)
@@ -2145,6 +2179,7 @@ in file {self.file_path} in directory {self.path}"""
         directory._file._new_tree(tree)
 
         seen = set()
+        self._check_not_deleted()
         streamers = []
         for model in (
             uproot.models.TLeaf.Model_TLeafB_v1,
@@ -2202,6 +2237,7 @@ in file {self.file_path} in directory {self.path}"""
         """
         if self._file.sink.closed:
             raise ValueError("cannot create a RNTuple in a closed file")
+        self._check_not_deleted()
 
         if _is_type_specification(type_spec_or_data):
             ak_form = _type_specification_to_awkward_form(type_spec_or_data)
@@ -2296,6 +2332,7 @@ in file {self.file_path} in directory {self.path}"""
         and also because it collects TStreamerInfo from all of the data types and
         rewrites the output file's TStreamerInfo exactly once.
         """
+        self._check_not_deleted()
         if isinstance(source, WritableDirectory):
             raise NotImplementedError(
                 "copying from a WritableDirectory is not yet supported; open the "
@@ -2406,6 +2443,7 @@ in file {source.file_path} in directory {source.path}"""
         Bulk-update function, like assignment, but it collects TStreamerInfo for a single
         update.
         """
+        self._check_not_deleted()
         streamers = []
         if pairs is not None:
             if hasattr(pairs, "keys"):
