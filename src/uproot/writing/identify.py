@@ -178,6 +178,33 @@ def to_writable(obj):
                 (0 if axis.traits.underflow else 1, 0 if axis.traits.overflow else 1)
                 for axis in obj.axes
             ]
+
+        # the edges and labels of each axis, computed once
+        axis_info = [_axis_edges_and_labels(axis, boost_histogram) for axis in obj.axes]
+
+        # convert all axes in one list comprehension
+        axes = [
+            to_TAxis(
+                fName=default_name,
+                fTitle=getattr(axis, "label", getattr(obj, "name", "")),
+                fNbins=len(axis),
+                fXmin=edges[0],
+                fXmax=edges[-1],
+                fXbins=_fXbins_maybe_regular(axis, edges, boost_histogram),
+                fLabels=labels,
+            )
+            for axis, (edges, labels), default_name in zip(
+                obj.axes, axis_info, ["xaxis", "yaxis", "zaxis"], strict=False
+            )
+        ]
+
+        if obj.kind == "MEAN":
+            return _profile_to_writable(
+                obj, axes, axis_info, title, boost_histogram, flow_padding
+            )
+
+        # from here on, obj.kind == "COUNT"
+        if boost_histogram is not None:
             data = numpy.pad(obj.values(flow=True), flow_padding)
             data = data.astype(data.dtype.newbyteorder(">"))
             fSumw2 = None
@@ -254,33 +281,7 @@ def to_writable(obj):
             fSumw2 = fSumw2.T.reshape(-1)
 
         # ROOT has fEntries = sum *without* weights, *with* flow bins
-        # (profiles' fEntries is computed below, and their means can be +-inf)
-        if obj.kind == "COUNT":
-            fEntries = data.sum()
-
-        # the edges and labels of each axis, computed once
-        axis_info = [_axis_edges_and_labels(axis, boost_histogram) for axis in obj.axes]
-
-        # convert all axes in one list comprehension
-        axes = [
-            to_TAxis(
-                fName=default_name,
-                fTitle=getattr(axis, "label", getattr(obj, "name", "")),
-                fNbins=len(axis),
-                fXmin=edges[0],
-                fXmax=edges[-1],
-                fXbins=_fXbins_maybe_regular(axis, edges, boost_histogram),
-                fLabels=labels,
-            )
-            for axis, (edges, labels), default_name in zip(
-                obj.axes, axis_info, ["xaxis", "yaxis", "zaxis"], strict=False
-            )
-        ]
-
-        if obj.kind == "MEAN":
-            return _profile_to_writable(
-                obj, axes, axis_info, title, boost_histogram, flow_padding
-            )
+        fEntries = data.sum()
 
         # make TH1, TH2, TH3 types independently
         if len(axes) == 1:
@@ -2082,6 +2083,10 @@ def _profile_to_writable(obj, axes, axis_info, title, boost_histogram, flow_padd
     }
     ndim = len(axes)
     writer, axis_keys, tracked_keys, value_keys = specs[ndim]
+    # the range of the profiled value, set by the user in ROOT's constructor
+    range_keys = {1: ("fYmin", "fYmax"), 2: ("fZmin", "fZmax"), 3: ("fTmin", "fTmax")}[
+        ndim
+    ]
     axis_kwargs = dict(zip(axis_keys, axes, strict=True))
 
     if boost_histogram is None:
@@ -2099,6 +2104,9 @@ def _profile_to_writable(obj, axes, axis_info, title, boost_histogram, flow_padd
             k: obj.member(k)
             for k in ("fEntries", *tracked_keys, *value_keys, "fSumw2", "fBinEntries")
         }
+        member_kwargs.update(
+            {k: obj.member(k, none_if_missing=True) or 0.0 for k in range_keys}
+        )
         return writer(
             fName=None,
             fTitle=title,

@@ -35,6 +35,9 @@ def _bins_fingerprint(hist):
         else ("count",)
     )
     digest = hashlib.sha256()
+    # the shape and each axis's number of edges, so that bins and edges
+    # concatenated below can't come from histograms of different shapes
+    digest.update(repr((view.shape, [len(a.edges) for a in hist.axes])).encode())
     for field in fields:
         digest.update(numpy.ascontiguousarray(view[field], numpy.float64).tobytes())
     for axis in hist.axes:
@@ -321,7 +324,7 @@ class Profile(uproot.behaviors.TH1.Histogram):
         else:
             return numpy.asarray(fBinSumw2)
 
-    def to_boost(self, metadata=boost_metadata, axis_metadata=boost_axis_metadata):
+    def to_boost(self, metadata=None, axis_metadata=None):
         """
         Args:
             metadata (dict of str \u2192 str): Metadata to collect (keys) and
@@ -429,6 +432,11 @@ class Profile(uproot.behaviors.TH1.Histogram):
             sum_sq_dev[(sum_sq_dev < 0) & (-sum_sq_dev <= tolerance * abs(fSumw2))] = 0
         else:
             sum_sq_dev = numpy.zeros(raw_values.shape, dtype=numpy.float64)
+
+        if axis_metadata is None:
+            axis_metadata = boost_axis_metadata
+        if metadata is None:
+            metadata = boost_metadata
 
         if self.weighted:
             storage = boost_histogram.storage.WeightedMean()

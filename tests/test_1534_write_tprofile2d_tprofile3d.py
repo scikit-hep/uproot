@@ -993,3 +993,67 @@ def test_tprofile2d_3d_pyroot_parity(tmp_path, ndim, storage, axes_name):
     _assert_same_bins(ROOT, roundtrip, ref)
     _assert_same_stats(roundtrip, ref, ndim)
     _assert_add_and_merge(ROOT, roundtrip, ref, ndim)
+
+
+@pytest.mark.parametrize("name", ["hprof", "hprof2d"])
+def test_profile_to_boost_metadata_none(name):
+    path = (
+        "uproot-hepdata-example.root" if name == "hprof" else "uproot-issue-227a.root"
+    )
+    with uproot.open(skhep_testdata.data_path(path)) as f:
+        p = f[name]
+        default = p.to_boost()
+        out = p.to_boost(metadata=None, axis_metadata=None)
+    assert out == default
+    assert out.name == default.name
+
+
+def test_bins_fingerprint_depends_on_shape():
+    # the same edges and (empty) bins, split differently between the axes
+    a = hist.Hist(
+        hist.axis.Variable([0.0, 1.0]),
+        hist.axis.Variable([2.0, 3.0, 4.0]),
+        storage=hist.storage.Mean(),
+    )
+    b = hist.Hist(
+        hist.axis.Variable([0.0, 1.0, 2.0]),
+        hist.axis.Variable([3.0, 4.0]),
+        storage=hist.storage.Mean(),
+    )
+    fingerprint = uproot.behaviors.TProfile._bins_fingerprint
+    assert fingerprint(a) != fingerprint(b)
+
+
+class _ProfileLike:
+    # a non-boost-histogram MEAN histogram with the members of an Uproot TProfile*
+    def __init__(self, model):
+        self._model = model
+        self._bases = model._bases
+        self.member = model.member
+        self.axes = tuple(hist.axis.Variable(ax.edges()) for ax in model.axes)
+        self.kind = "MEAN"
+
+    def values(self, flow=False):
+        return self._model.values(flow=flow)
+
+    def variances(self, flow=False):
+        return self._model.variances(flow=flow)
+
+    def counts(self, flow=False):
+        return self._model.counts(flow=flow)
+
+
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_profile_like_keeps_value_range(tmp_path, ndim):
+    maker = _make_profile_2d if ndim == 2 else _make_profile_3d
+    raw = maker(10.0)
+    range_keys = ("fZmin", "fZmax") if ndim == 2 else ("fTmin", "fTmax")
+    raw._members[range_keys[0]] = -1.0
+    raw._members[range_keys[1]] = 20.0
+    model = _write_and_read(tmp_path, raw, f"model_{ndim}")
+
+    p = _write_and_read(tmp_path, _ProfileLike(model), f"like_{ndim}")
+    assert p.member(range_keys[0]) == -1.0
+    assert p.member(range_keys[1]) == 20.0
+    assert p.values(flow=True).tolist() == model.values(flow=True).tolist()
+    assert p.errors(flow=True).tolist() == model.errors(flow=True).tolist()
