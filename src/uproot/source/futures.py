@@ -22,6 +22,8 @@ These classes implement a *subset* of Python's Future and Executor interfaces.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"queue"}
+
 import os
 import queue
 import sys

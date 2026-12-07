@@ -7,6 +7,8 @@ This module defines the behaviors of ``TH3`` and its subclasses (not including
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import numpy
 
 import uproot

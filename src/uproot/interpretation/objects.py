@@ -21,6 +21,16 @@ by the :doc:`uproot.interpretation.library.Library`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "contextlib",
+    "json",
+    "numpy",
+    "threading",
+    "uproot._awkwardforth",
+    "uproot.interpretation.known_forth",
+}
+
 import contextlib
 import json
 import threading

@@ -13,6 +13,14 @@ objects themselves.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "keyword",
+    "queue",
+    "uproot.interpretation.grouped",
+    "uproot.source.chunk",
+}
+
 import queue
 import re
 import sys
@@ -27,6 +35,7 @@ import uproot
 import uproot.interpretation.grouped
 import uproot.language.python
 import uproot.source.chunk
+import uproot.source.coalesce
 from uproot._util import get_ttree_form, no_filter, unset
 
 np_uint8 = numpy.dtype("u1")

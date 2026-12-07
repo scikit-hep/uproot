@@ -6,6 +6,8 @@ This module defines a versionless model for ``TNamed``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "numpy"}
+
 import awkward
 import numpy
 
