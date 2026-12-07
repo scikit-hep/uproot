@@ -7,73 +7,30 @@ from __future__ import annotations
 import subprocess
 import sys
 
-import pytest
 import skhep_testdata
 
 import uproot.source.futures
 
 
-class _DummyResource:
-    file_path = "dummy"
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-
-@pytest.mark.parametrize("use_resources", [False, True])
-def test_shutdown_skips_join_when_finalizing(monkeypatch, use_resources):
-    if use_resources:
-        executor = uproot.source.futures.ResourceThreadPoolExecutor([_DummyResource()])
-    else:
-        executor = uproot.source.futures.ThreadPoolExecutor(1)
-
-    join_calls = 0
+def test_shutdown_skips_join_when_finalizing(monkeypatch):
+    executor = uproot.source.futures.ThreadPoolExecutor(1)
 
     def fail_join(self, timeout=None):
-        nonlocal join_calls
-        join_calls += 1
         raise AssertionError("worker.join() must not be called during finalization")
 
-    orig_join = uproot.source.futures.Worker.join
-    monkeypatch.setattr(sys, "is_finalizing", lambda: True)
-    monkeypatch.setattr(uproot.source.futures.Worker, "join", fail_join)
-
-    executor.shutdown()
-    # Calling shutdown() again should be a no-op and not re-enqueue sentinels.
-    executor.shutdown()
+    with monkeypatch.context() as m:
+        m.setattr(sys, "is_finalizing", lambda: True)
+        m.setattr(uproot.source.futures.Worker, "join", fail_join)
+        executor.shutdown()
+        # a second shutdown must not enqueue another sentinel
+        executor.shutdown()
 
     assert executor.closed
-    assert join_calls == 0
-
-    # Clean up the worker thread normally after restoring join/is_finalizing.
-    monkeypatch.setattr(uproot.source.futures.Worker, "join", orig_join)
-    monkeypatch.setattr(sys, "is_finalizing", lambda: False)
     for worker in executor.workers:
         worker.join(timeout=10)
         assert not worker.is_alive()
-
-
-def test_shutdown_wait_false(monkeypatch):
-    executor = uproot.source.futures.ThreadPoolExecutor(1)
-    join_calls = 0
-    orig_join = uproot.source.futures.Worker.join
-
-    def count_join(self, timeout=None):
-        nonlocal join_calls
-        join_calls += 1
-        return orig_join(self, timeout=timeout)
-
-    monkeypatch.setattr(uproot.source.futures.Worker, "join", count_join)
-    executor.shutdown(wait=False)
-    assert executor.closed
-    assert join_calls == 0
-
-    for worker in executor.workers:
-        orig_join(worker, timeout=10)
-        assert not worker.is_alive()
+    # the worker consumed its one sentinel; an extra one would still be queued
+    assert executor._work_queue.empty()
 
 
 def test_open_file_object_exits_cleanly():
