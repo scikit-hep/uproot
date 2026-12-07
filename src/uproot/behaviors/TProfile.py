@@ -6,7 +6,7 @@ This module defines the behavior of ``TProfile``.
 
 from __future__ import annotations
 
-__lazy_modules__ = {"hashlib", "math", "numpy"}
+__lazy_modules__ = {"hashlib", "math", "numpy", "uproot.behaviors.TH1"}
 
 import hashlib
 import math
