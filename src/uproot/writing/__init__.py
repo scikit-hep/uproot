@@ -12,6 +12,13 @@ and :doc:`uproot.writing.writable.update`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "uproot.writing._dask_write",
+    "uproot.writing._graphed_write",
+    "uproot.writing.identify",
+    "uproot.writing.writable",
+}
+
 from uproot.writing._dask_write import dask_write
 from uproot.writing._graphed_write import graphed_write, root_write
 from uproot.writing.identify import (

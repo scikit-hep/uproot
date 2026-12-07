@@ -6,6 +6,8 @@ This module defines versioned models for ``TAttLine``, ``TAttFill``, and ``TAttM
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "numpy"}
+
 import struct
 
 import awkward

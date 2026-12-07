@@ -18,6 +18,19 @@ objects from Python builtins and other writable models.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "collections.abc",
+    "numpy",
+    "uproot.behaviors.TProfile",
+    "uproot.compression",
+    "uproot.extras",
+    "uproot.pyroot",
+    "uproot.writing._cascade",
+    "uproot.writing._cascadentuple",
+    "uproot.writing.writable",
+}
+
 from collections.abc import Mapping
 
 import awkward

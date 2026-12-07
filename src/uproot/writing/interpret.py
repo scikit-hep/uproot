@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+__lazy_modules__ = {"numbers", "numpy"}
+
 import numbers
 
 import numpy as np

@@ -11,6 +11,15 @@ context manager (Python's ``with`` statement) to ensure that files are properly 
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "fsspec",
+    "fsspec.implementations.cached",
+    "io",
+    "numbers",
+    "typing",
+    "uproot._util",
+}
+
 import io
 import numbers
 import os
