@@ -915,8 +915,25 @@ def _fill_pyroot_pair(ROOT, ndim, storage, axes_name, seed=42, nfills=300):
     return h, ref
 
 
+def _spread_is_roundoff(profile, b):
+    # with option "s", GetBinError is the spread of the values in the bin
+    profile.SetErrorOption("s")
+    return profile.GetBinError(b) <= 1e-6 * (1.0 + abs(profile.GetBinContent(b)))
+
+
 def _assert_same_bins(ROOT, got, expected):
     assert got.GetNcells() == expected.GetNcells()
+    # Bins whose values are all the same (e.g. single-entry bins) have a spread
+    # of zero up to round-off, which depends on how the sums were accumulated
+    # and on the platform. ROOT's option "i" gives 1/sqrt(12 neff) when the
+    # spread is exactly zero, but the round-off itself otherwise.
+    roundoff = {
+        b
+        for b in range(expected.GetNcells())
+        if expected.GetBinEffectiveEntries(b) > 0
+        and _spread_is_roundoff(got, b)
+        and _spread_is_roundoff(expected, b)
+    }
     for option in ("", "s", "i", "g"):
         got.SetErrorOption(option)
         expected.SetErrorOption(option)
@@ -924,6 +941,13 @@ def _assert_same_bins(ROOT, got, expected):
             assert got.GetBinContent(b) == pytest.approx(
                 expected.GetBinContent(b), rel=1e-6, abs=1e-9
             )
+            if option == "i" and b in roundoff:
+                uniform = 1.0 / numpy.sqrt(12.0 * expected.GetBinEffectiveEntries(b))
+                for error in (got.GetBinError(b), expected.GetBinError(b)):
+                    assert error <= 1e-6 or error == pytest.approx(
+                        uniform
+                    ), f"bin {b}, error option 'i'"
+                continue
             assert got.GetBinError(b) == pytest.approx(
                 expected.GetBinError(b), rel=1e-6, abs=1e-6, nan_ok=True
             ), f"bin {b}, error option {option!r}"
