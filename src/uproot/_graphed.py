@@ -24,6 +24,15 @@ recorded graph does not touch standing in as placeholders. The source DECLARES t
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "bisect",
+    "collections",
+    "hashlib",
+    "itertools",
+    "uproot._dask",
+    "uproot.interpretation.library",
+}
+
 import bisect
 import collections
 import contextlib

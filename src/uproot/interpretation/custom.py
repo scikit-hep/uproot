@@ -9,6 +9,8 @@ from ``TBasket`` objects.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "numpy", "uproot.behaviors.TBranch", "uproot.extras"}
+
 import awkward
 import numpy
 

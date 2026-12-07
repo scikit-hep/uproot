@@ -7,6 +7,14 @@ Inspired in part by https://github.com/cms-sw/cmssw/blob/master/IOPool/TFileAdap
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections.abc",
+    "concurrent.futures",
+    "queue",
+    "uproot.exceptions",
+    "uproot.source.chunk",
+}
+
 import queue
 from collections.abc import Callable
 from concurrent.futures import Future
