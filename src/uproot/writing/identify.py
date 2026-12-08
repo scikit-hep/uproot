@@ -2214,9 +2214,14 @@ def _profile_to_writable(obj, axes, axis_info, title, boost_histogram, flow_padd
         value_keys[1]: fSumw2[noflow].sum(),
     }
 
-    # ROOT's fEntries is the number of fills, including flow bins;
-    # with weights, the sum of weights is the best available estimate
-    fEntries = _fBinEntries.sum()
+    if _sumw2 is None:
+        # ROOT's fEntries is the number of fills, including flow bins
+        fEntries = _fBinEntries.sum()
+    else:
+        # WeightedMean doesn't record the number of fills, so estimate it
+        # using the effective number of entries (sum w)^2 / sum(w^2)
+        total_sumw2 = _fBinSumw2.sum()
+        fEntries = (_fBinEntries.sum() ** 2) / total_sumw2 if total_sumw2 > 0 else 0.0
     fErrorMode = 0
     if "metadata" in obj.__dir__() and isinstance(obj.metadata, Mapping):
         metadata = obj.metadata

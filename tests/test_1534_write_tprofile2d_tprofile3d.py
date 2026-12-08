@@ -123,7 +123,7 @@ def test_write_tprofile2d_weighted_mean_and_categories(tmp_path):
     with uproot.open(newfile) as fin:
         p2_w = fin["p2_w"]
         assert p2_w.classname == "TProfile2D"
-        assert p2_w.member("fEntries") == 4.5
+        assert p2_w.member("fEntries") == pytest.approx(4.5**2 / 7.25)
 
         vals = p2_w.values()
         assert vals[0, 1] == pytest.approx((1.0 * 5.0 + 2.0 * 15.0) / 3.0)
@@ -178,7 +178,7 @@ def test_write_tprofile3d_weighted_mean_and_categories(tmp_path):
     with uproot.open(newfile) as fin:
         p3_w = fin["p3_w"]
         assert p3_w.classname == "TProfile3D"
-        assert p3_w.member("fEntries") == 3.0
+        assert p3_w.member("fEntries") == 1.0
 
         vals = p3_w.values()
         assert vals[0, 1, 1] == pytest.approx(50.0)
@@ -568,13 +568,13 @@ def test_tprofile2d_3d_stale_metadata(tmp_path, ndim, case):
             assert rt.member("fTsumwz") == 1.1
             assert rt.member("fTsumwxz") == 0.85
     elif case == "added":
-        assert rt.member("fEntries") == pytest.approx(6.0)
+        assert rt.member("fEntries") == pytest.approx(6.0**2 / 10.0)
         assert rt.member("fTsumwx") == pytest.approx(2.0 * (2.0 * 0.5 + 1.0 * 1.5))
     elif case == "filled":
-        assert rt.member("fEntries") == pytest.approx(4.0)
+        assert rt.member("fEntries") == pytest.approx(4.0**2 / 6.0)
         assert rt.member("fTsumwx") == pytest.approx(2.0 * 0.5 + 1.0 * 1.5 + 1.0 * 2.5)
     elif case == "rebinned":
-        assert rt.member("fEntries") == pytest.approx(3.0)
+        assert rt.member("fEntries") == pytest.approx(3.0**2 / 5.0)
         assert rt.member("fTsumwx") == pytest.approx(3.0 * 1.0)
 
 
@@ -1003,7 +1003,7 @@ def test_tprofile2d_3d_pyroot_parity(tmp_path, ndim, storage, axes_name):
     # hist -> uproot -> ROOT agrees with the same data filled in ROOT
     written = _root_read(ROOT, tmp_path, h, f"fresh_{name}")
     _assert_same_bins(ROOT, written, ref)
-    # TODO: fEntries for WeightedMean is the sum of weights, not the number of fills
+    # WeightedMean estimates fEntries as (sum w)^2 / sum(w^2), which differs from ROOT's fill count
     _assert_same_stats(written, ref, ndim, entries=storage == "Mean")
     _assert_add_and_merge(ROOT, written, ref, ndim)
 
