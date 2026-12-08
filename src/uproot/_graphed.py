@@ -144,7 +144,7 @@ class _GraphedTTreeSource:
         """A short hash of the parts of ``source_identity`` a hash can keep, so reads it cannot
         tell apart (another cycle, ``custom_classes`` or executors, or a ``form_mapping`` with no
         ``source_identity``) get equal digests. ``_Spellings`` stay out because their ``==`` is
-        overlap; a file opened to read it has one path, whichever spelling opened it.
+        overlap; each entry gives the file path it was listed under and its canonical object path.
         """
         files = [
             (file_path, uproot._util.canonical_object_path(path))
@@ -533,7 +533,8 @@ def _resolve_entries(
         if found is not None:
             tree, branch = _leaf_to_tree(found)
             branch = None if branch is None else branch.name
-            file_path, tree_path = tree.file.file_path, tree.object_path
+            # the path as listed: a directory shared by two spellings was opened under the first
+            tree_path = tree.object_path
         elif object_path == first_path and leaf is not None:
             tree_path, branch = object_path.rpartition("/")[0], leaf
         else:
