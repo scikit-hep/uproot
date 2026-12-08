@@ -153,7 +153,7 @@ class _GraphedTTreeSource:
         """A short hash of the parts of ``source_identity`` a hash can keep, so reads it cannot
         tell apart (another cycle, ``custom_classes`` or executors, or a ``form_mapping`` with no
         ``source_identity``) get equal digests. ``_Spellings`` stay out because their ``==`` is
-        overlap; a file opened to read it has one path, whichever spelling opened it.
+        overlap; each entry gives the file path it was listed under and its canonical object path.
         """
         files = [
             (file_path, uproot._util.canonical_object_path(path))
