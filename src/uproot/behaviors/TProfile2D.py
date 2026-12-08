@@ -6,12 +6,13 @@ This module defines the behavior of ``TProfile2D``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import numpy
 
 import uproot
 import uproot.behaviors.TH2
 import uproot.behaviors.TProfile
-from uproot.behaviors.TH1 import boost_axis_metadata, boost_metadata
 
 
 class TProfile2D(uproot.behaviors.TProfile.Profile):
@@ -97,6 +98,3 @@ class TProfile2D(uproot.behaviors.TProfile.Profile):
             return values, errors
         else:
             return values[1:-1, 1:-1], errors[1:-1, 1:-1]
-
-    def to_boost(self, metadata=boost_metadata, axis_metadata=boost_axis_metadata):
-        raise NotImplementedError("FIXME @henryiii: this one kinda doesn't exist")

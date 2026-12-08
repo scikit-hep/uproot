@@ -7,6 +7,8 @@ routines for generating Python code for new classes from streamer data.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"uproot._awkwardforth"}
+
 import re
 import struct
 import sys

@@ -9,6 +9,8 @@ the opposite of :doc:`uproot.deserialization.read_object_any`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy", "uproot.const", "uproot.deserialization"}
+
 import struct
 
 import numpy

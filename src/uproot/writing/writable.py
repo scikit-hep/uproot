@@ -18,6 +18,27 @@ types. Writing and reading are considered separate projects with different capab
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "datetime",
+    "difflib",
+    "itertools",
+    "numpy",
+    "pathlib",
+    "queue",
+    "struct",
+    "typing",
+    "uproot.deserialization",
+    "uproot.exceptions",
+    "uproot.model",
+    "uproot.models.TObjString",
+    "uproot.sink.file",
+    "uproot.writing._cascade",
+    "uproot.writing._cascadentuple",
+    "uproot.writing._cascadetree",
+    "uproot.writing.identify",
+}
+
 import datetime
 import difflib
 import itertools

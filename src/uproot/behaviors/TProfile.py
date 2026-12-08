@@ -6,6 +6,8 @@ This module defines the behavior of ``TProfile``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"hashlib", "math", "numpy", "uproot.behaviors.TH1"}
+
 import hashlib
 import math
 
@@ -35,6 +37,9 @@ def _bins_fingerprint(hist):
         else ("count",)
     )
     digest = hashlib.sha256()
+    # the shape and each axis's number of edges, so that bins and edges
+    # concatenated below can't come from histograms of different shapes
+    digest.update(repr((view.shape, [len(a.edges) for a in hist.axes])).encode())
     for field in fields:
         digest.update(numpy.ascontiguousarray(view[field], numpy.float64).tobytes())
     for axis in hist.axes:
@@ -321,6 +326,210 @@ class Profile(uproot.behaviors.TH1.Histogram):
         else:
             return numpy.asarray(fBinSumw2)
 
+    def to_boost(self, metadata=None, axis_metadata=None):
+        """
+        Args:
+            metadata (dict of str \u2192 str): Metadata to collect (keys) and
+                their C++ class member names (values).
+            axis_metadata (dict of str \u2192 str): Metadata to collect from
+                each axis.
+
+        Converts the profile into a ``boost-histogram`` object with ``Mean``
+        storage, or ``WeightedMean`` storage if the profile is weighted.
+
+        The per-bin sums are carried over exactly, but boost-histogram computes
+        ``variances()`` with its own conventions, which differ from
+        :ref:`uproot.behaviors.TProfile.Profile.variances`: it applies Bessel's
+        correction, gives NaN for bins with a single entry, divides by the sum
+        of weights rather than the effective number of entries (for weighted
+        profiles), doesn't take the absolute value of a negative sum of squared
+        deviations (possible with negative weights), and ignores the profile's
+        error option (which is kept in ``metadata["fErrorMode"]``).
+
+        ROOT statistics that boost-histogram doesn't track are kept in
+        ``metadata`` for writing the profile back to ROOT: ``fEntries``,
+        ``fErrorMode``, and (if they go with the bins) ``fTsumw``, ``fTsumw2``,
+        and axis coordinate moments (``fTsumwx``, ``fTsumwx2``, etc.). They go
+        with a ``"bins_fingerprint"`` of the bins, and if the bins change
+        (filled, added, reordered, ...), they are recomputed from the bins when
+        writing. Statistics in a histogram's metadata without a
+        ``"bins_fingerprint"`` (set by hand, or by older versions of Uproot) are
+        taken as they are, even if they are stale.
+        """
+        boost_histogram = uproot.extras.boost_histogram()
+
+        root_shape = tuple(ax.member("fNbins") + 2 for ax in self.axes)[::-1]
+        sum_of_bin_weights = (
+            numpy.asarray(self.member("fBinEntries"), dtype=numpy.float64)
+            .reshape(root_shape)
+            .T
+        )
+        # ROOT's effective entries are sum(w)**2 / fBinSumw2, so fBinSumw2 is the
+        # sum of squared weights (0, not 0/0, in empty bins)
+        # https://github.com/root-project/root/blob/ffc7c588ac91aca30e75d356ea971129ee6a836a/hist/hist/src/TProfileHelper.h#L141-L163
+        fBinSumw2 = numpy.asarray(self._fBinSumw2(), dtype=numpy.float64)
+        if len(fBinSumw2) == self.member("fNcells"):
+            sum_of_bin_weights_squared = fBinSumw2.reshape(root_shape).T
+        else:
+            sum_of_bin_weights_squared = numpy.array([], dtype=numpy.float64)
+
+        (root_cont,) = self.base(uproot.models.TArray.Model_TArray)
+        raw_values = numpy.asarray(root_cont, dtype=numpy.float64).reshape(root_shape).T
+        fSumw2 = self.member("fSumw2", none_if_missing=True)
+        if fSumw2 is None or len(fSumw2) != raw_values.size:
+            fSumw2 = numpy.array([], dtype=numpy.float64)
+        else:
+            fSumw2 = numpy.asarray(fSumw2, dtype=numpy.float64).reshape(root_shape).T
+        counts = self.counts(flow=True)
+
+        for i, root_axis in enumerate(self.axes):
+            if root_axis.traits.discrete:
+                # ROOT's categorical axes (with fLabels) always have an underflow bin (bin 0).
+                # boost-histogram's Category axes do not have underflow.
+                # We slice off the first ROOT bin (underflow) to align with boost-histogram.
+                # (fSumw2 and fBinSumw2 may be empty)
+                underflow = (slice(None),) * i + (0,)
+                slicer = (slice(None),) * i + (slice(1, None),)
+                per_bin = [
+                    sum_of_bin_weights,
+                    sum_of_bin_weights_squared,
+                    raw_values,
+                    fSumw2,
+                ]
+                uproot.behaviors.TH1._warn_category_underflow(
+                    root_axis,
+                    any(x.size > 0 and numpy.any(x[underflow] != 0) for x in per_bin),
+                )
+                sum_of_bin_weights, sum_of_bin_weights_squared, raw_values, fSumw2 = (
+                    x[slicer] if x.size > 0 else x for x in per_bin
+                )
+                counts = counts[slicer]
+
+        # Compute mean = sum(y) / count (ROOT TProfile stores sum(y) in the TArray)
+        nonzero = sum_of_bin_weights != 0
+        mean_values = numpy.zeros(raw_values.shape, dtype=numpy.float64)
+        mean_values[nonzero] = raw_values[nonzero] / sum_of_bin_weights[nonzero]
+        if numpy.any(~nonzero & (raw_values != 0)):
+            uproot._util.warn_outside_uproot(
+                "some bins have a zero sum of weights but a nonzero sum of "
+                "weighted values (possible with negative weights), which "
+                "boost-histogram's mean storage can't represent, so those sums "
+                "are dropped",
+            )
+
+        # Compute sum_sq_dev = sum(y^2) - count * mean^2 directly from fSumw2.
+        # fErrorMode is intentionally ignored here: it controls how ROOT displays
+        # bin errors but does not change the underlying data. boost-histogram's
+        # storage has a fixed meaning for _sum_of_weighted_deltas_squared,
+        # so we can't change it based on fErrorMode.
+        if fSumw2.size == raw_values.size:
+            # This can be legitimately negative with negative weights (ROOT takes
+            # its absolute value when computing errors), so only clamp round-off,
+            # which grows with the number of fills that ROOT summed into fSumw2
+            # (estimated by the effective number of entries).
+            sum_sq_dev = fSumw2 - sum_of_bin_weights * mean_values**2
+            tolerance = numpy.maximum(
+                1e-10, 4 * numpy.finfo(numpy.float64).eps * counts
+            )
+            sum_sq_dev[(sum_sq_dev < 0) & (-sum_sq_dev <= tolerance * abs(fSumw2))] = 0
+        else:
+            sum_sq_dev = numpy.zeros(raw_values.shape, dtype=numpy.float64)
+
+        if axis_metadata is None:
+            axis_metadata = boost_axis_metadata
+        if metadata is None:
+            metadata = boost_metadata
+
+        if self.weighted:
+            storage = boost_histogram.storage.WeightedMean()
+        else:
+            storage = boost_histogram.storage.Mean()
+
+        axes = [uproot.behaviors.TH1._boost_axis(ax, axis_metadata) for ax in self.axes]
+        out = boost_histogram.Histogram(*axes, storage=storage)
+        for k, v in metadata.items():
+            setattr(out, k, self.member(v))
+
+        if numpy.any(sum_sq_dev < 0):
+            # kept as they are, so that writing back to ROOT gives the same sums
+            cause = (
+                "negative weights, or bins set with SetBinContent or SetBinEntries"
+                if self.weighted
+                else "bins set with SetBinContent or SetBinEntries"
+            )
+            uproot._util.warn_outside_uproot(
+                f"some bins have a negative sum of squared deviations (from {cause} "
+                "in ROOT), so boost-histogram's variances() are negative or NaN in "
+                "those bins; ROOT's errors (and this profile's errors()) use its "
+                "absolute value",
+            )
+
+        # boost-histogram does not track the number of fills (ROOT's fEntries),
+        # the error option, or global statistics such as the sums of filled axis
+        # values (it only knows bin centers) and of squared weights (which ROOT
+        # can have without fBinSumw2, after merging with a weighted profile), so
+        # keep them in the metadata for writing back to ROOT. These are only
+        # valid for these bins, so the metadata also has a fingerprint of the
+        # bins (see _bins_fingerprint), which the writer compares to check that
+        # they haven't changed.
+        noflow = tuple(
+            slice(None, -1) if ax.traits.discrete else slice(1, -1) for ax in self.axes
+        )
+        sum_of_noflow_weights = sum_of_bin_weights[noflow].reshape(-1)
+        out.metadata = {
+            "fEntries": self.member("fEntries"),
+            "fErrorMode": self.member("fErrorMode", none_if_missing=True),
+        }
+        # ROOT's statistics are out of date if they don't go with the bins (e.g.
+        # after SetBinContent or an uneven Rebin) or include the flow bins (with
+        # SetStatOverflows); otherwise, its fTsumw differs from the bins' only
+        # by the round-off of summing the fills in a different order.
+        fTsumw = self.member("fTsumw")
+        sumw = math.fsum(sum_of_noflow_weights)
+        if abs(fTsumw - sumw) <= 1e-9 * math.fsum(numpy.abs(sum_of_noflow_weights)):
+            out.metadata["fTsumw"] = fTsumw
+            out.metadata["fTsumw2"] = self.member("fTsumw2")
+            # Axis sums are in the axis's coordinates, which a labeled axis keeps
+            # only if its edges are 0, 1, ..., nbins, since boost-histogram's
+            # categories are written back as bins 0, 1, ...
+            keep_axis = [
+                not ax.traits.discrete
+                or numpy.array_equal(ax.edges(), numpy.arange(len(ax) + 1))
+                for ax in self.axes
+            ]
+            axis_moments = (
+                ((0,), ("fTsumwx", "fTsumwx2")),
+                ((1,), ("fTsumwy", "fTsumwy2")),
+                ((0, 1), ("fTsumwxy",)),
+                ((2,), ("fTsumwz", "fTsumwz2")),
+                ((0, 2), ("fTsumwxz",)),
+                ((1, 2), ("fTsumwyz",)),
+            )
+            for req_axes, names in axis_moments:
+                if max(req_axes) < len(keep_axis) and all(
+                    keep_axis[i] for i in req_axes
+                ):
+                    for name in names:
+                        out.metadata[name] = self.member(name)
+        view = out.view(flow=True)
+
+        if self.weighted:
+            # TODO: Drop this when boost-histogram has a way to set using the constructor.
+            # New version should look something like this:
+            # view[...] = np.stack(sum_of_bin_weights, sum_of_bin_weights_squared, mean_values, sum_sq_dev)
+            # Current / classic version:
+            view["sum_of_weights"] = sum_of_bin_weights
+            view["sum_of_weights_squared"] = sum_of_bin_weights_squared
+            view["value"] = mean_values
+            view["_sum_of_weighted_deltas_squared"] = sum_sq_dev
+        else:
+            view["count"] = sum_of_bin_weights
+            view["value"] = mean_values
+            view["_sum_of_deltas_squared"] = sum_sq_dev
+
+        out.metadata["bins_fingerprint"] = _bins_fingerprint(out)
+        return out
+
 
 class TProfile(Profile):
     """
@@ -393,178 +602,3 @@ class TProfile(Profile):
             return values, errors
         else:
             return values[1:-1], errors[1:-1]
-
-    def to_boost(self, metadata=boost_metadata, axis_metadata=boost_axis_metadata):
-        """
-        Args:
-            metadata (dict of str \u2192 str): Metadata to collect (keys) and
-                their C++ class member names (values).
-            axis_metadata (dict of str \u2192 str): Metadata to collect from
-                each axis.
-
-        Converts the profile into a ``boost-histogram`` object with ``Mean``
-        storage, or ``WeightedMean`` storage if the profile is weighted.
-
-        The per-bin sums are carried over exactly, but boost-histogram computes
-        ``variances()`` with its own conventions, which differ from
-        :ref:`uproot.behaviors.TProfile.Profile.variances`: it applies Bessel's
-        correction, gives NaN for bins with a single entry, divides by the sum
-        of weights rather than the effective number of entries (for weighted
-        profiles), doesn't take the absolute value of a negative sum of squared
-        deviations (possible with negative weights), and ignores the profile's
-        error option (which is kept in ``metadata["fErrorMode"]``).
-
-        ROOT statistics that boost-histogram doesn't track are kept in
-        ``metadata`` for writing the profile back to ROOT: ``fEntries``,
-        ``fErrorMode``, and (if they go with the bins) ``fTsumw``, ``fTsumw2``,
-        ``fTsumwx`` and ``fTsumwx2``. They go with a ``"bins_fingerprint"`` of
-        the bins, and if the bins change (filled, added, reordered, ...), they
-        are recomputed from the bins when writing. Statistics in a histogram's
-        metadata without a ``"bins_fingerprint"`` (set by hand, or by older
-        versions of Uproot) are taken as they are, even if they are stale.
-        """
-        boost_histogram = uproot.extras.boost_histogram()
-
-        sum_of_bin_weights = numpy.asarray(
-            self.member("fBinEntries"), dtype=numpy.float64
-        )
-        # ROOT's effective entries are sum(w)**2 / fBinSumw2, so fBinSumw2 is the
-        # sum of squared weights (0, not 0/0, in empty bins)
-        # https://github.com/root-project/root/blob/ffc7c588ac91aca30e75d356ea971129ee6a836a/hist/hist/src/TProfileHelper.h#L141-L163
-        sum_of_bin_weights_squared = numpy.asarray(
-            self._fBinSumw2(), dtype=numpy.float64
-        )
-        raw_values = numpy.asarray(self._bases[0]._bases[-1], dtype=numpy.float64)
-        fSumw2 = self.member("fSumw2", none_if_missing=True)
-        if fSumw2 is None or len(fSumw2) != len(raw_values):
-            fSumw2 = numpy.array([], dtype=numpy.float64)
-        else:
-            fSumw2 = numpy.asarray(fSumw2, dtype=numpy.float64)
-        counts = self.counts(flow=True)
-
-        fXaxis = self.member("fXaxis")
-        if fXaxis.traits.discrete:
-            # ROOT's categorical axes (with fLabels) always have an underflow bin (bin 0).
-            # boost-histogram's Category axes do not have underflow.
-            # We slice off the first ROOT bin (underflow) to align with boost-histogram.
-            # (fSumw2 and fBinSumw2 may be empty)
-            per_bin = [
-                sum_of_bin_weights,
-                sum_of_bin_weights_squared,
-                raw_values,
-                fSumw2,
-            ]
-            uproot.behaviors.TH1._warn_category_underflow(
-                fXaxis, any(numpy.any(x[:1] != 0) for x in per_bin)
-            )
-            sum_of_bin_weights, sum_of_bin_weights_squared, raw_values, fSumw2 = (
-                x[1:] for x in per_bin
-            )
-            counts = counts[1:]
-
-        # Compute mean = sum(y) / count (ROOT TProfile stores sum(y) in the TArray)
-        nonzero = sum_of_bin_weights != 0
-        mean_values = numpy.zeros(len(raw_values), dtype=numpy.float64)
-        mean_values[nonzero] = raw_values[nonzero] / sum_of_bin_weights[nonzero]
-        if numpy.any(~nonzero & (raw_values != 0)):
-            uproot._util.warn_outside_uproot(
-                "some bins have a zero sum of weights but a nonzero sum of "
-                "weighted values (possible with negative weights), which "
-                "boost-histogram's mean storage can't represent, so those sums "
-                "are dropped",
-            )
-
-        # Compute sum_sq_dev = sum(y^2) - count * mean^2 directly from fSumw2.
-        # fErrorMode is intentionally ignored here: it controls how ROOT displays
-        # bin errors but does not change the underlying data. boost-hostogram's
-        # storage has a fixed meaning for _sum_of_weighted_deltas_squared,
-        # so we can't change it based on fErrorMode.
-        if len(fSumw2) == len(raw_values):
-            # This can be legitimately negative with negative weights (ROOT takes
-            # its absolute value when computing errors), so only clamp round-off,
-            # which grows with the number of fills that ROOT summed into fSumw2
-            # (estimated by the effective number of entries).
-            sum_sq_dev = fSumw2 - sum_of_bin_weights * mean_values**2
-            tolerance = numpy.maximum(
-                1e-10, 4 * numpy.finfo(numpy.float64).eps * counts
-            )
-            sum_sq_dev[(sum_sq_dev < 0) & (-sum_sq_dev <= tolerance * abs(fSumw2))] = 0
-        else:
-            sum_sq_dev = numpy.zeros(len(raw_values), dtype=numpy.float64)
-
-        if self.weighted:
-            storage = boost_histogram.storage.WeightedMean()
-        else:
-            storage = boost_histogram.storage.Mean()
-
-        xaxis = uproot.behaviors.TH1._boost_axis(fXaxis, axis_metadata)
-        out = boost_histogram.Histogram(xaxis, storage=storage)
-        for k, v in metadata.items():
-            setattr(out, k, self.member(v))
-
-        if numpy.any(sum_sq_dev < 0):
-            # kept as they are, so that writing back to ROOT gives the same sums
-            cause = (
-                "negative weights, or bins set with SetBinContent or SetBinEntries"
-                if self.weighted
-                else "bins set with SetBinContent or SetBinEntries"
-            )
-            uproot._util.warn_outside_uproot(
-                f"some bins have a negative sum of squared deviations (from {cause} "
-                "in ROOT), so boost-histogram's variances() are negative or NaN in "
-                "those bins; ROOT's errors (and this profile's errors()) use its "
-                "absolute value",
-            )
-
-        # boost-histogram does not track the number of fills (ROOT's fEntries),
-        # the error option, or global statistics such as the sums of filled x
-        # values (it only knows bin centers) and of squared weights (which ROOT
-        # can have without fBinSumw2, after merging with a weighted profile), so
-        # keep them in the metadata for writing back to ROOT. These are only
-        # valid for these bins, so the metadata also has a fingerprint of the
-        # bins (see _bins_fingerprint), which the writer compares to check that
-        # they haven't changed.
-        if fXaxis.traits.discrete:
-            # the underflow was dropped above
-            sum_of_noflow_weights = sum_of_bin_weights[:-1]
-        else:
-            sum_of_noflow_weights = sum_of_bin_weights[1:-1]
-        out.metadata = {
-            "fEntries": self.member("fEntries"),
-            "fErrorMode": self.member("fErrorMode", none_if_missing=True),
-        }
-        # ROOT's statistics are out of date if they don't go with the bins (e.g.
-        # after SetBinContent or an uneven Rebin) or include the flow bins (with
-        # SetStatOverflows); otherwise, its fTsumw differs from the bins' only
-        # by the round-off of summing the fills in a different order.
-        fTsumw = self.member("fTsumw")
-        sumw = math.fsum(sum_of_noflow_weights)
-        if abs(fTsumw - sumw) <= 1e-9 * math.fsum(numpy.abs(sum_of_noflow_weights)):
-            out.metadata["fTsumw"] = fTsumw
-            out.metadata["fTsumw2"] = self.member("fTsumw2")
-            # The x sums are in the axis's coordinates, which a labeled axis keeps
-            # only if its edges are 0, 1, ..., nbins, since boost-histogram's
-            # categories are written back as bins 0, 1, ...
-            if not fXaxis.traits.discrete or numpy.array_equal(
-                fXaxis.edges(), numpy.arange(len(fXaxis) + 1)
-            ):
-                out.metadata["fTsumwx"] = self.member("fTsumwx")
-                out.metadata["fTsumwx2"] = self.member("fTsumwx2")
-        view = out.view(flow=True)
-
-        if self.weighted:
-            # TODO: Drop this when boost-histogram has a way to set using the constructor.
-            # New version should look something like this:
-            # view[...] = np.stack(sum_of_bin_weights, sum_of_bin_weights_squared, mean_values, sum_sq_dev)
-            # Current / classic version:
-            view["sum_of_weights"] = sum_of_bin_weights
-            view["sum_of_weights_squared"] = sum_of_bin_weights_squared
-            view["value"] = mean_values
-            view["_sum_of_weighted_deltas_squared"] = sum_sq_dev
-        else:
-            view["count"] = sum_of_bin_weights
-            view["value"] = mean_values
-            view["_sum_of_deltas_squared"] = sum_sq_dev
-
-        out.metadata["bins_fingerprint"] = _bins_fingerprint(out)
-        return out

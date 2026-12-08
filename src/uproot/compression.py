@@ -7,6 +7,8 @@ as functions for compressing and decompressing a :doc:`uproot.source.chunk.Chunk
 
 from __future__ import annotations
 
+__lazy_modules__ = {"cramjam", "numpy", "xxhash"}
+
 import struct
 
 import cramjam
