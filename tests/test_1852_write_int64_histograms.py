@@ -24,9 +24,7 @@ def root_hist(path):
     return hist
 
 
-@pytest.mark.parametrize("storage", ["Int64", "AtomicInt64"])
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-def test_write_integer_storage(tmp_path, storage, ndim):
+def integer_storage_hist(storage, ndim):
     hist = pytest.importorskip("hist")
     axes = [hist.axis.Regular(3, 0, 3, name=name) for name in "xyz"[:ndim]]
     h = hist.Hist(*axes, storage=getattr(hist.storage, storage)())
@@ -34,7 +32,17 @@ def test_write_integer_storage(tmp_path, storage, ndim):
     # Int64 storage is signed, and can hold more than a 32-bit TH*I
     h[(0,) * ndim] = -5
     h[(2,) * ndim] = 2**40
+    return h
 
+
+integer_storages = pytest.mark.parametrize("storage", ["Int64", "AtomicInt64"])
+dimensions = pytest.mark.parametrize("ndim", [1, 2, 3])
+
+
+@integer_storages
+@dimensions
+def test_write_integer_storage(tmp_path, storage, ndim):
+    h = integer_storage_hist(storage, ndim)
     path = write(tmp_path, h)
     with uproot.open(path) as fin:
         h_read = fin["h"]
@@ -42,7 +50,11 @@ def test_write_integer_storage(tmp_path, storage, ndim):
         assert h_read.values().dtype == np.dtype(np.int64)
         assert h_read.values().tolist() == h.values().tolist()
 
-    root = root_hist(path)
+
+@integer_storages
+@dimensions
+def test_write_integer_storage_read_by_root(tmp_path, storage, ndim):
+    root = root_hist(write(tmp_path, integer_storage_hist(storage, ndim)))
     assert root.ClassName() == f"TH{ndim}L"
     assert root.GetBinContent(*([1] * ndim)) == -5
     assert root.GetBinContent(*([2] * ndim)) == 2
@@ -74,7 +86,7 @@ class _Histogram:
         return self._values
 
 
-@pytest.mark.parametrize(
+plottable_dtypes = pytest.mark.parametrize(
     ("dtype", "classname"),
     [
         (np.int8, "TH1C"),
@@ -90,21 +102,30 @@ class _Histogram:
         (np.uint64, "TH1L"),
     ],
 )
-def test_write_plottable_histogram_dtypes(tmp_path, dtype, classname):
+
+
+def plottable_values(dtype):
     if np.dtype(dtype).kind == "f":
         largest = 3
     elif dtype == np.uint64:
         largest = 2**63 - 1
     else:
         largest = int(np.iinfo(dtype).max)
-    values = np.array([1, 2, largest], dtype=dtype)
+    return np.array([1, 2, largest], dtype=dtype)
 
-    path = write(tmp_path, _Histogram(values))
-    with uproot.open(path) as fin:
+
+@plottable_dtypes
+def test_write_plottable_histogram_dtypes(tmp_path, dtype, classname):
+    values = plottable_values(dtype)
+    with uproot.open(write(tmp_path, _Histogram(values))) as fin:
         assert fin["h"].classname == classname
         assert fin["h"].values().tolist() == values.tolist()
 
-    root = root_hist(path)
+
+@plottable_dtypes
+def test_write_plottable_histogram_dtypes_read_by_root(tmp_path, dtype, classname):
+    values = plottable_values(dtype)
+    root = root_hist(write(tmp_path, _Histogram(values)))
     assert root.ClassName() == classname
     assert [root.GetBinContent(i) for i in range(1, 4)] == values.astype(float).tolist()
 

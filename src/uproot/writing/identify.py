@@ -1014,7 +1014,7 @@ def to_TH1x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH1C, TH1D, TH1F, TH1I, or TH1S).
+            determines the return type of this function (TH1C, TH1D, TH1F, TH1I, TH1L, or TH1S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1058,7 +1058,9 @@ def to_TH1x(
 
     This function is for developers to create TH1* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH1C, TH1D, TH1F, TH1I, or TH1S depends on the dtype of the ``data`` array.
+    TH1C, TH1D, TH1F, TH1I, TH1L, or TH1S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH1L (64-bit integers) needs ROOT 6.32 or later.
     """
     tobject = uproot.models.TObject.Model_TObject.empty()
 
@@ -1232,7 +1234,7 @@ def to_TH2x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH2C, TH2D, TH2F, TH2I, or TH2S).
+            determines the return type of this function (TH2C, TH2D, TH2F, TH2I, TH2L, or TH2S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1280,7 +1282,9 @@ def to_TH2x(
 
     This function is for developers to create TH2* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH2C, TH2D, TH2F, TH2I, or TH2S depends on the dtype of the ``data`` array.
+    TH2C, TH2D, TH2F, TH2I, TH2L, or TH2S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH2L (64-bit integers) needs ROOT 6.32 or later.
     """
     th1x = to_TH1x(
         fName=fName,
@@ -1402,7 +1406,7 @@ def to_TH3x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH3C, TH3D, TH3F, TH3I, or TH3S).
+            determines the return type of this function (TH3C, TH3D, TH3F, TH3I, TH3L, or TH3S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1453,7 +1457,9 @@ def to_TH3x(
 
     This function is for developers to create TH3* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH3C, TH3D, TH3F, TH3I, or TH3S depends on the dtype of the ``data`` array.
+    TH3C, TH3D, TH3F, TH3I, TH3L, or TH3S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH3L (64-bit integers) needs ROOT 6.32 or later.
     """
     th1x = to_TH1x(
         fName=fName,
