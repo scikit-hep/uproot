@@ -283,6 +283,21 @@ def test_workers_read_the_path_as_given(tmp_path, known):
     assert [file_path for file_path, *_ in source._file_tree] == [str(linkp)]
 
 
+@pytest.mark.parametrize("open_files", [False, True])
+def test_each_spelling_of_one_file_partitions_under_its_own_path(tmp_path, open_files):
+    from uproot._graphed import _uproot_source
+
+    absp = _make_tree(tmp_path / "a.root", n=4)
+    linkp = tmp_path / "link.root"
+    linkp.symlink_to(absp)
+
+    g = uproot.graphed(
+        [absp + ":events", str(linkp) + ":events"], open_files=open_files
+    )
+    _, source = _uproot_source(g, "test")
+    assert [p.uri for p in source.partitions()] == [absp, str(linkp)]
+
+
 def test_none_and_name_refused_with_a_custom_source_name(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     absp = _make_tree(tmp_path / "a.root")
