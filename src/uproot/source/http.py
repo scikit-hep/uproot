@@ -16,6 +16,16 @@ Despite the name, both sources support secure HTTPS (selected by URL scheme).
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "base64",
+    "http.client",
+    "queue",
+    "socket",
+    "threading",
+    "uproot.source.futures",
+    "urllib.parse",
+}
+
 import base64
 import http.client
 import queue

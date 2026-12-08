@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "asyncio",
+    "concurrent.futures",
+    "contextlib",
+    "fsspec",
+    "fsspec.asyn",
+    "fsspec.implementations.cached",
+    "queue",
+    "uproot.source.coalesce",
+}
+
 import asyncio
 import concurrent.futures
 import contextlib

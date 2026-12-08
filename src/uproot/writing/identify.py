@@ -18,6 +18,19 @@ objects from Python builtins and other writable models.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "collections.abc",
+    "numpy",
+    "uproot.behaviors.TProfile",
+    "uproot.compression",
+    "uproot.extras",
+    "uproot.pyroot",
+    "uproot.writing._cascade",
+    "uproot.writing._cascadentuple",
+    "uproot.writing.writable",
+}
+
 from collections.abc import Mapping
 
 import awkward
@@ -178,6 +191,33 @@ def to_writable(obj):
                 (0 if axis.traits.underflow else 1, 0 if axis.traits.overflow else 1)
                 for axis in obj.axes
             ]
+
+        # the edges and labels of each axis, computed once
+        axis_info = [_axis_edges_and_labels(axis, boost_histogram) for axis in obj.axes]
+
+        # convert all axes in one list comprehension
+        axes = [
+            to_TAxis(
+                fName=default_name,
+                fTitle=getattr(axis, "label", getattr(obj, "name", "")),
+                fNbins=len(axis),
+                fXmin=edges[0],
+                fXmax=edges[-1],
+                fXbins=_fXbins_maybe_regular(axis, edges, boost_histogram),
+                fLabels=labels,
+            )
+            for axis, (edges, labels), default_name in zip(
+                obj.axes, axis_info, ["xaxis", "yaxis", "zaxis"], strict=False
+            )
+        ]
+
+        if obj.kind == "MEAN":
+            return _profile_to_writable(
+                obj, axes, axis_info, title, boost_histogram, flow_padding
+            )
+
+        # from here on, obj.kind == "COUNT"
+        if boost_histogram is not None:
             data = numpy.pad(obj.values(flow=True), flow_padding)
             data = data.astype(data.dtype.newbyteorder(">"))
             fSumw2 = None
@@ -254,278 +294,93 @@ def to_writable(obj):
             fSumw2 = fSumw2.T.reshape(-1)
 
         # ROOT has fEntries = sum *without* weights, *with* flow bins
-        # (profiles' fEntries is computed below, and their means can be +-inf)
-        if obj.kind == "COUNT":
-            fEntries = data.sum()
-
-        # the edges and labels of each axis, computed once
-        axis_info = [_axis_edges_and_labels(axis, boost_histogram) for axis in obj.axes]
-
-        # convert all axes in one list comprehension
-        axes = [
-            to_TAxis(
-                fName=default_name,
-                fTitle=getattr(axis, "label", getattr(obj, "name", "")),
-                fNbins=len(axis),
-                fXmin=edges[0],
-                fXmax=edges[-1],
-                fXbins=_fXbins_maybe_regular(axis, edges, boost_histogram),
-                fLabels=labels,
-            )
-            for axis, (edges, labels), default_name in zip(
-                obj.axes, axis_info, ["xaxis", "yaxis", "zaxis"], strict=False
-            )
-        ]
+        fEntries = data.sum()
 
         # make TH1, TH2, TH3 types independently
         if len(axes) == 1:
-            if obj.kind == "MEAN":
-                if boost_histogram is None:
-                    if not hasattr(obj, "_bases"):
-                        raise NotImplementedError(
-                            "1D PlottableHistogram with kind='MEAN' (i.e. 1D profile plots) "
-                            "is only supported for boost-histogram and hist objects"
-                        )
-                    # an object with the members of an Uproot TProfile; class
-                    # versions before 6 (ROOT < 5.26) have no fBinSumw2
-                    fBinSumw2 = obj.member("fBinSumw2", none_if_missing=True)
-                    if fBinSumw2 is None:
-                        fBinSumw2 = numpy.array([], dtype=">f8")
-                    return to_TProfile(
-                        fName=None,
-                        fTitle=title,
-                        data=obj._bases[0]._bases[-1],
-                        fEntries=obj.member("fEntries"),
-                        fTsumw=obj.member("fTsumw"),
-                        fTsumw2=obj.member("fTsumw2"),
-                        fTsumwx=obj.member("fTsumwx"),
-                        fTsumwx2=obj.member("fTsumwx2"),
-                        fTsumwy=obj.member("fTsumwy"),
-                        fTsumwy2=obj.member("fTsumwy2"),
-                        fSumw2=obj.member("fSumw2"),
-                        fBinEntries=obj.member("fBinEntries"),
-                        fBinSumw2=fBinSumw2,
-                        fXaxis=axes[0],
-                        fErrorMode=uproot.behaviors.TProfile._error_mode_int(
-                            obj.member("fErrorMode", none_if_missing=True)
-                        ),
-                    )
-
-                # kind == "MEAN" means Mean or WeightedMean storage
-                _view_flow = obj.view(flow=True)
-
-                if obj.storage_type is boost_histogram.storage.WeightedMean:
-                    _sumw = numpy.asarray(
-                        _view_flow["sum_of_weights"], dtype=numpy.float64
-                    )
-                    _sumw2 = numpy.asarray(
-                        _view_flow["sum_of_weights_squared"], dtype=numpy.float64
-                    )
-                    _sum_sq_dev = numpy.asarray(
-                        _view_flow["_sum_of_weighted_deltas_squared"],
-                        dtype=numpy.float64,
-                    )
-                else:
-                    # Mean storage has no sum of squared weights; ROOT leaves
-                    # fBinSumw2 empty for unweighted profiles, so do the same.
-                    # Mean storage filled with weights is treated as frequency
-                    # weights, since the sum of squared weights is not tracked.
-                    _sumw = numpy.asarray(_view_flow["count"], dtype=numpy.float64)
-                    _sumw2 = None
-                    _sum_sq_dev = numpy.asarray(
-                        _view_flow["_sum_of_deltas_squared"], dtype=numpy.float64
-                    )
-                _value = numpy.asarray(_view_flow["value"], dtype=numpy.float64)
-
-                # The mean is undefined (inf or NaN) in bins whose sum of weights is
-                # zero (possible with negative weights), so boost-histogram can't
-                # give sum(w*y) there; write 0, as for an empty bin.
-                if numpy.any((_sumw == 0) & ~numpy.isfinite(_value)):
-                    uproot._util.warn_outside_uproot(
-                        "some bins were filled with weights that sum to zero (possible "
-                        "with negative weights), so boost-histogram doesn't have their "
-                        "sums of weighted values, which ROOT would keep; they are "
-                        "written as zero",
-                    )
-                # It stays undefined after more fills, even when the sum of
-                # weights is nonzero again, so those bins' contents are lost;
-                # write them as empty.
-                lost = (_sumw != 0) & ~(
-                    numpy.isfinite(_value) & numpy.isfinite(_sum_sq_dev)
-                )
-                if numpy.any(lost):
-                    uproot._util.warn_outside_uproot(
-                        "some bins have an undefined (NaN or infinite) mean although "
-                        "their weights don't sum to zero (boost-histogram's mean stays "
-                        "undefined after a bin's weights have summed to zero, or after "
-                        "filling with NaN or infinite values); their contents are "
-                        "lost, so they are written as empty",
-                    )
-                    _sumw = numpy.where(lost, 0.0, _sumw)
-                    if _sumw2 is not None:
-                        _sumw2 = numpy.where(lost, 0.0, _sumw2)
-                _value = numpy.where(_sumw != 0, _value, 0.0)
-                _sum_sq_dev = numpy.where(
-                    numpy.isfinite(_sum_sq_dev) & ~lost, _sum_sq_dev, 0.0
-                )
-
-                # ROOT TProfile convention: fSumw2 = sum(w*y^2) = sum_sq_dev + sum(w)*mean^2
-                fSumw2 = _sum_sq_dev + _sumw * _value**2
-                _data = _sumw * _value
-
-                pad = flow_padding[0]
-                _data = numpy.pad(_data, pad)
-                _fBinEntries = numpy.pad(_sumw, pad)
-                fSumw2 = numpy.pad(fSumw2, pad)
-                if _sumw2 is None:
-                    _fBinSumw2 = numpy.array([], dtype=numpy.float64)
-                else:
-                    _fBinSumw2 = numpy.pad(_sumw2, pad)
-
-                # ROOT's global statistics exclude the flow bins
-                # (categorical axes use bin centers 0.5, 1.5, ..., like ROOT's labels)
-                fTsumw, _, fTsumwx, fTsumwx2 = _root_stats_1d(
-                    _fBinEntries[1:-1], axis_info[0][0]
-                )
-                fTsumw2 = (_fBinEntries if _sumw2 is None else _fBinSumw2)[1:-1].sum()
-                fTsumwy = _data[1:-1].sum()
-                fTsumwy2 = fSumw2[1:-1].sum()
-
-                # ROOT's fEntries is the number of fills, including flow bins;
-                # with weights, the sum of weights is the best available estimate
-                fEntries = _fBinEntries.sum()
-                fErrorMode = 0
-                if "metadata" in obj.__dir__() and isinstance(obj.metadata, Mapping):
-                    metadata = obj.metadata
-
-                    # to_hist records a fingerprint of the bins that its statistics
-                    # go with; if the bins have changed since (filled, added,
-                    # reordered, ...), the statistics are stale. Statistics without
-                    # a fingerprint were set explicitly.
-                    if "bins_fingerprint" not in metadata or metadata[
-                        "bins_fingerprint"
-                    ] == uproot.behaviors.TProfile._bins_fingerprint(obj):
-                        fEntries = metadata.get("fEntries", fEntries)
-                        # ROOT's, which can differ from the bins' sum by round-off
-                        fTsumw = metadata.get("fTsumw", fTsumw)
-                        fTsumw2 = metadata.get("fTsumw2", fTsumw2)
-                        fTsumwx = metadata.get("fTsumwx", fTsumwx)
-                        fTsumwx2 = metadata.get("fTsumwx2", fTsumwx2)
-                    fErrorMode = uproot.behaviors.TProfile._error_mode_int(
-                        metadata.get("fErrorMode")
-                    )
-
-                return to_TProfile(
-                    fName=None,
-                    fTitle=title,
-                    data=_data,
-                    fEntries=fEntries,
-                    fTsumw=fTsumw,
-                    fTsumw2=fTsumw2,
-                    fTsumwx=fTsumwx,
-                    fTsumwx2=fTsumwx2,
-                    fTsumwy=fTsumwy,
-                    fTsumwy2=fTsumwy2,
-                    fSumw2=fSumw2,
-                    fBinEntries=_fBinEntries,
-                    fBinSumw2=_fBinSumw2,
-                    fXaxis=axes[0],
-                    fErrorMode=fErrorMode,
-                )
-            else:
-                fTsumw, fTsumw2, fTsumwx, fTsumwx2 = _root_stats_1d(
-                    data_noflow, axis_info[0][0]
-                )
-                return to_TH1x(
-                    fName=None,
-                    fTitle=title,
-                    data=data,
-                    fEntries=fEntries,
-                    fTsumw=fTsumw,
-                    fTsumw2=fTsumw2,
-                    fTsumwx=fTsumwx,
-                    fTsumwx2=fTsumwx2,
-                    fSumw2=fSumw2,
-                    fXaxis=axes[0],
-                )
+            fTsumw, fTsumw2, fTsumwx, fTsumwx2 = _root_stats_1d(
+                data_noflow, axis_info[0][0]
+            )
+            return to_TH1x(
+                fName=None,
+                fTitle=title,
+                data=data,
+                fEntries=fEntries,
+                fTsumw=fTsumw,
+                fTsumw2=fTsumw2,
+                fTsumwx=fTsumwx,
+                fTsumwx2=fTsumwx2,
+                fSumw2=fSumw2,
+                fXaxis=axes[0],
+            )
 
         elif len(axes) == 2:
-            if obj.kind == "MEAN":
-                raise NotImplementedError(
-                    "2D PlottableHistogram with kind='MEAN' (i.e. 2D profile plots) not supported yet"
-                )
-            else:
-                (
-                    fTsumw,
-                    fTsumw2,
-                    fTsumwx,
-                    fTsumwx2,
-                    fTsumwy,
-                    fTsumwy2,
-                    fTsumwxy,
-                ) = _root_stats_2d(data_noflow, axis_info[0][0], axis_info[1][0])
-                return to_TH2x(
-                    fName=None,
-                    fTitle=title,
-                    data=data,
-                    fEntries=fEntries,
-                    fTsumw=fTsumw,
-                    fTsumw2=fTsumw2,
-                    fTsumwx=fTsumwx,
-                    fTsumwx2=fTsumwx2,
-                    fTsumwy=fTsumwy,
-                    fTsumwy2=fTsumwy2,
-                    fTsumwxy=fTsumwxy,
-                    fSumw2=fSumw2,
-                    fXaxis=axes[0],
-                    fYaxis=axes[1],
-                )
+            (
+                fTsumw,
+                fTsumw2,
+                fTsumwx,
+                fTsumwx2,
+                fTsumwy,
+                fTsumwy2,
+                fTsumwxy,
+            ) = _root_stats_2d(data_noflow, axis_info[0][0], axis_info[1][0])
+            return to_TH2x(
+                fName=None,
+                fTitle=title,
+                data=data,
+                fEntries=fEntries,
+                fTsumw=fTsumw,
+                fTsumw2=fTsumw2,
+                fTsumwx=fTsumwx,
+                fTsumwx2=fTsumwx2,
+                fTsumwy=fTsumwy,
+                fTsumwy2=fTsumwy2,
+                fTsumwxy=fTsumwxy,
+                fSumw2=fSumw2,
+                fXaxis=axes[0],
+                fYaxis=axes[1],
+            )
 
         elif len(axes) == 3:
-            if obj.kind == "MEAN":
-                raise NotImplementedError(
-                    "3D PlottableHistogram with kind='MEAN' (i.e. 3D profile plots) not supported yet"
-                )
-            else:
-                (
-                    fTsumw,
-                    fTsumw2,
-                    fTsumwx,
-                    fTsumwx2,
-                    fTsumwy,
-                    fTsumwy2,
-                    fTsumwxy,
-                    fTsumwz,
-                    fTsumwz2,
-                    fTsumwxz,
-                    fTsumwyz,
-                ) = _root_stats_3d(
-                    data_noflow,
-                    axis_info[0][0],
-                    axis_info[1][0],
-                    axis_info[2][0],
-                )
-                return to_TH3x(
-                    fName=None,
-                    fTitle=title,
-                    data=data,
-                    fEntries=fEntries,
-                    fTsumw=fTsumw,
-                    fTsumw2=fTsumw2,
-                    fTsumwx=fTsumwx,
-                    fTsumwx2=fTsumwx2,
-                    fTsumwy=fTsumwy,
-                    fTsumwy2=fTsumwy2,
-                    fTsumwxy=fTsumwxy,
-                    fTsumwz=fTsumwz,
-                    fTsumwz2=fTsumwz2,
-                    fTsumwxz=fTsumwxz,
-                    fTsumwyz=fTsumwyz,
-                    fSumw2=fSumw2,
-                    fXaxis=axes[0],
-                    fYaxis=axes[1],
-                    fZaxis=axes[2],
-                )
+            (
+                fTsumw,
+                fTsumw2,
+                fTsumwx,
+                fTsumwx2,
+                fTsumwy,
+                fTsumwy2,
+                fTsumwxy,
+                fTsumwz,
+                fTsumwz2,
+                fTsumwxz,
+                fTsumwyz,
+            ) = _root_stats_3d(
+                data_noflow,
+                axis_info[0][0],
+                axis_info[1][0],
+                axis_info[2][0],
+            )
+            return to_TH3x(
+                fName=None,
+                fTitle=title,
+                data=data,
+                fEntries=fEntries,
+                fTsumw=fTsumw,
+                fTsumw2=fTsumw2,
+                fTsumwx=fTsumwx,
+                fTsumwx2=fTsumwx2,
+                fTsumwy=fTsumwy,
+                fTsumwy2=fTsumwy2,
+                fTsumwxy=fTsumwxy,
+                fTsumwz=fTsumwz,
+                fTsumwz2=fTsumwz2,
+                fTsumwxz=fTsumwxz,
+                fTsumwyz=fTsumwyz,
+                fSumw2=fSumw2,
+                fXaxis=axes[0],
+                fYaxis=axes[1],
+                fZaxis=axes[2],
+            )
 
         else:
             raise AssertionError(f"ndim is 1, 2, or 3 by now, but it is {len(axes)}")
@@ -2196,6 +2051,204 @@ def to_TProfile3D(
     tprofile3d._deeply_writable = th3x._deeply_writable
 
     return tprofile3d
+
+
+def _profile_to_writable(obj, axes, axis_info, title, boost_histogram, flow_padding):
+    specs = {
+        1: (
+            to_TProfile,
+            ("fXaxis",),
+            ("fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2"),
+            ("fTsumwy", "fTsumwy2"),
+        ),
+        2: (
+            to_TProfile2D,
+            ("fXaxis", "fYaxis"),
+            (
+                "fTsumw",
+                "fTsumw2",
+                "fTsumwx",
+                "fTsumwx2",
+                "fTsumwy",
+                "fTsumwy2",
+                "fTsumwxy",
+            ),
+            ("fTsumwz", "fTsumwz2"),
+        ),
+        3: (
+            to_TProfile3D,
+            ("fXaxis", "fYaxis", "fZaxis"),
+            (
+                "fTsumw",
+                "fTsumw2",
+                "fTsumwx",
+                "fTsumwx2",
+                "fTsumwy",
+                "fTsumwy2",
+                "fTsumwxy",
+                "fTsumwz",
+                "fTsumwz2",
+                "fTsumwxz",
+                "fTsumwyz",
+            ),
+            ("fTsumwt", "fTsumwt2"),
+        ),
+    }
+    ndim = len(axes)
+    writer, axis_keys, tracked_keys, value_keys = specs[ndim]
+    # the range of the profiled value, set by the user in ROOT's constructor
+    range_keys = {1: ("fYmin", "fYmax"), 2: ("fZmin", "fZmax"), 3: ("fTmin", "fTmax")}[
+        ndim
+    ]
+    axis_kwargs = dict(zip(axis_keys, axes, strict=True))
+
+    if boost_histogram is None:
+        if not hasattr(obj, "_bases"):
+            raise NotImplementedError(
+                f"{ndim}D PlottableHistogram with kind='MEAN' (i.e. {ndim}D profile plots) "
+                "is only supported for boost-histogram and hist objects"
+            )
+        # an object with the members of an Uproot TProfile*; class
+        # versions before 6 (ROOT < 5.26) have no fBinSumw2
+        fBinSumw2 = obj.member("fBinSumw2", none_if_missing=True)
+        if fBinSumw2 is None:
+            fBinSumw2 = numpy.array([], dtype=">f8")
+        member_kwargs = {
+            k: obj.member(k)
+            for k in ("fEntries", *tracked_keys, *value_keys, "fSumw2", "fBinEntries")
+        }
+        member_kwargs.update(
+            {k: obj.member(k, none_if_missing=True) or 0.0 for k in range_keys}
+        )
+        return writer(
+            fName=None,
+            fTitle=title,
+            data=obj._bases[0]._bases[-1],
+            fBinSumw2=fBinSumw2,
+            fErrorMode=uproot.behaviors.TProfile._error_mode_int(
+                obj.member("fErrorMode", none_if_missing=True)
+            ),
+            **axis_kwargs,
+            **member_kwargs,
+        )
+
+    # kind == "MEAN" means Mean or WeightedMean storage
+    _view_flow = obj.view(flow=True)
+
+    if obj.storage_type is boost_histogram.storage.WeightedMean:
+        _sumw = numpy.asarray(_view_flow["sum_of_weights"], dtype=numpy.float64)
+        _sumw2 = numpy.asarray(
+            _view_flow["sum_of_weights_squared"], dtype=numpy.float64
+        )
+        _sum_sq_dev = numpy.asarray(
+            _view_flow["_sum_of_weighted_deltas_squared"], dtype=numpy.float64
+        )
+    else:
+        # Mean storage has no sum of squared weights; ROOT leaves
+        # fBinSumw2 empty for unweighted profiles, so do the same.
+        # Mean storage filled with weights is treated as frequency
+        # weights, since the sum of squared weights is not tracked.
+        _sumw = numpy.asarray(_view_flow["count"], dtype=numpy.float64)
+        _sumw2 = None
+        _sum_sq_dev = numpy.asarray(
+            _view_flow["_sum_of_deltas_squared"], dtype=numpy.float64
+        )
+    _value = numpy.asarray(_view_flow["value"], dtype=numpy.float64)
+
+    # The mean is undefined (inf or NaN) in bins whose sum of weights is
+    # zero (possible with negative weights), so boost-histogram can't
+    # give sum(w*y) there; write 0, as for an empty bin.
+    if numpy.any((_sumw == 0) & ~numpy.isfinite(_value)):
+        uproot._util.warn_outside_uproot(
+            "some bins were filled with weights that sum to zero (possible "
+            "with negative weights), so boost-histogram doesn't have their "
+            "sums of weighted values, which ROOT would keep; they are "
+            "written as zero",
+        )
+    # It stays undefined after more fills, even when the sum of
+    # weights is nonzero again, so those bins' contents are lost;
+    # write them as empty.
+    lost = (_sumw != 0) & ~(numpy.isfinite(_value) & numpy.isfinite(_sum_sq_dev))
+    if numpy.any(lost):
+        uproot._util.warn_outside_uproot(
+            "some bins have an undefined (NaN or infinite) mean although "
+            "their weights don't sum to zero (boost-histogram's mean stays "
+            "undefined after a bin's weights have summed to zero, or after "
+            "filling with NaN or infinite values); their contents are "
+            "lost, so they are written as empty",
+        )
+        _sumw = numpy.where(lost, 0.0, _sumw)
+        if _sumw2 is not None:
+            _sumw2 = numpy.where(lost, 0.0, _sumw2)
+    _value = numpy.where(_sumw != 0, _value, 0.0)
+    _sum_sq_dev = numpy.where(numpy.isfinite(_sum_sq_dev) & ~lost, _sum_sq_dev, 0.0)
+
+    # ROOT TProfile* convention: fSumw2 = sum(w*y^2) = sum_sq_dev + sum(w)*mean^2
+    fSumw2 = _sum_sq_dev + _sumw * _value**2
+    _data = _sumw * _value
+
+    _data = numpy.pad(_data, flow_padding)
+    _fBinEntries = numpy.pad(_sumw, flow_padding)
+    fSumw2 = numpy.pad(fSumw2, flow_padding)
+    if _sumw2 is None:
+        _fBinSumw2 = numpy.array([], dtype=numpy.float64)
+    else:
+        _fBinSumw2 = numpy.pad(_sumw2, flow_padding)
+
+    # ROOT's global statistics exclude the flow bins
+    # (categorical axes use bin centers 0.5, 1.5, ..., like ROOT's labels)
+    noflow = (slice(1, -1),) * ndim
+    noflow_entries = _fBinEntries[noflow]
+    if ndim == 1:
+        axis_stats = _root_stats_1d(noflow_entries, axis_info[0][0])
+    elif ndim == 2:
+        axis_stats = _root_stats_2d(noflow_entries, axis_info[0][0], axis_info[1][0])
+    else:
+        axis_stats = _root_stats_3d(
+            noflow_entries, axis_info[0][0], axis_info[1][0], axis_info[2][0]
+        )
+    stats = dict(zip(tracked_keys, axis_stats, strict=True))
+    stats["fTsumw2"] = (_fBinEntries if _sumw2 is None else _fBinSumw2)[noflow].sum()
+    value_stats = {
+        value_keys[0]: _data[noflow].sum(),
+        value_keys[1]: fSumw2[noflow].sum(),
+    }
+
+    # ROOT's fEntries is the number of fills, including flow bins;
+    # with weights, the sum of weights is the best available estimate
+    fEntries = _fBinEntries.sum()
+    fErrorMode = 0
+    if "metadata" in obj.__dir__() and isinstance(obj.metadata, Mapping):
+        metadata = obj.metadata
+
+        # to_hist records a fingerprint of the bins that its statistics
+        # go with; if the bins have changed since (filled, added,
+        # reordered, ...), the statistics are stale. Statistics without
+        # a fingerprint were set explicitly.
+        if "bins_fingerprint" not in metadata or metadata[
+            "bins_fingerprint"
+        ] == uproot.behaviors.TProfile._bins_fingerprint(obj):
+            fEntries = metadata.get("fEntries", fEntries)
+            # ROOT's, which can differ from the bins' sum by round-off
+            for key in tracked_keys:
+                stats[key] = metadata.get(key, stats[key])
+        fErrorMode = uproot.behaviors.TProfile._error_mode_int(
+            metadata.get("fErrorMode")
+        )
+
+    return writer(
+        fName=None,
+        fTitle=title,
+        data=_data.T.reshape(-1),
+        fEntries=fEntries,
+        fSumw2=fSumw2.T.reshape(-1),
+        fBinEntries=_fBinEntries.T.reshape(-1),
+        fBinSumw2=(_fBinSumw2.T.reshape(-1) if len(_fBinSumw2) > 0 else _fBinSumw2),
+        fErrorMode=fErrorMode,
+        **axis_kwargs,
+        **stats,
+        **value_stats,
+    )
 
 
 def _is_weighted_histogram(hist):

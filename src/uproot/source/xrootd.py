@@ -12,6 +12,8 @@ support vector-read requests; if not, it automatically falls back to
 
 from __future__ import annotations
 
+__lazy_modules__ = {"queue", "uproot.source.futures"}
+
 import contextlib
 import queue
 
