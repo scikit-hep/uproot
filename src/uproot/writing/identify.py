@@ -813,7 +813,7 @@ def to_TArray(data):
     """
     Args:
         data (numpy.ndarray): The array to convert to big-endian and wrap as
-            TArrayC, TArrayS, TArrayI, TArrayL, TArrayF, or TArrayD, depending
+            TArrayC, TArrayS, TArrayI, TArrayL64, TArrayF, or TArrayD, depending
             on its dtype.
 
     This function is for developers to create TArray objects that can be
@@ -828,7 +828,7 @@ def to_TArray(data):
         ("i", 1): uproot.models.TArray.Model_TArrayC,
         ("i", 2): uproot.models.TArray.Model_TArrayS,
         ("i", 4): uproot.models.TArray.Model_TArrayI,
-        ("i", 8): uproot.models.TArray.Model_TArrayL,
+        ("i", 8): uproot.models.TArray.Model_TArrayL64,
         ("f", 4): uproot.models.TArray.Model_TArrayF,
         ("f", 8): uproot.models.TArray.Model_TArrayD,
     }.get((data.dtype.kind, data.dtype.itemsize))
@@ -842,6 +842,23 @@ def to_TArray(data):
     tarray._members["fN"] = len(data)
     tarray._data = data.astype(data.dtype.newbyteorder(">"))
     return tarray
+
+
+def _signed_bin_contents(data):
+    """
+    Returns histogram bin contents with unsigned integers changed to a signed
+    type that holds all of their values, since ROOT has no unsigned histograms.
+    """
+    if not isinstance(data, numpy.ndarray) or data.dtype.kind != "u":
+        return data
+    if data.dtype.itemsize < 8:
+        return data.astype(f"i{2 * data.dtype.itemsize}")
+    if data.size > 0 and data.max() > numpy.iinfo(numpy.int64).max:
+        raise ValueError(
+            "histogram bin contents of dtype uint64 above 2**63 - 1 do not fit "
+            "in TH1L, TH2L or TH3L; convert them to float64 to write TH1D, TH2D or TH3D"
+        )
+    return data.astype(numpy.int64)
 
 
 def to_TAxis(
@@ -997,7 +1014,7 @@ def to_TH1x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH1C, TH1D, TH1F, TH1I, or TH1S).
+            determines the return type of this function (TH1C, TH1D, TH1F, TH1I, TH1L, or TH1S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1041,7 +1058,9 @@ def to_TH1x(
 
     This function is for developers to create TH1* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH1C, TH1D, TH1F, TH1I, or TH1S depends on the dtype of the ``data`` array.
+    TH1C, TH1D, TH1F, TH1I, TH1L, or TH1S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH1L (64-bit integers) needs ROOT 6.32 or later.
     """
     tobject = uproot.models.TObject.Model_TObject.empty()
 
@@ -1089,7 +1108,7 @@ def to_TH1x(
     if isinstance(data, uproot.models.TArray.Model_TArray):
         tarray_data = data
     else:
-        tarray_data = to_TArray(data)
+        tarray_data = to_TArray(_signed_bin_contents(data))
 
     if fSumw2 is None:
         tarray_fSumw2 = to_TArray(numpy.array([], dtype=numpy.float64))
@@ -1151,6 +1170,8 @@ def to_TH1x(
         cls = uproot.models.TH.Model_TH1S_v3
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH1I_v3
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH1L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH1F_v3
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
@@ -1213,7 +1234,7 @@ def to_TH2x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH2C, TH2D, TH2F, TH2I, or TH2S).
+            determines the return type of this function (TH2C, TH2D, TH2F, TH2I, TH2L, or TH2S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1261,7 +1282,9 @@ def to_TH2x(
 
     This function is for developers to create TH2* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH2C, TH2D, TH2F, TH2I, or TH2S depends on the dtype of the ``data`` array.
+    TH2C, TH2D, TH2F, TH2I, TH2L, or TH2S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH2L (64-bit integers) needs ROOT 6.32 or later.
     """
     th1x = to_TH1x(
         fName=fName,
@@ -1315,6 +1338,8 @@ def to_TH2x(
         cls = uproot.models.TH.Model_TH2S_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH2I_v4
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH2L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH2F_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
@@ -1381,7 +1406,7 @@ def to_TH3x(
         fTitle (str): Real title of the histogram.
         data (numpy.ndarray or :doc:`uproot.models.TArray.Model_TArray`): Bin contents
             with first bin as underflow, last bin as overflow. The dtype of this array
-            determines the return type of this function (TH3C, TH3D, TH3F, TH3I, or TH3S).
+            determines the return type of this function (TH3C, TH3D, TH3F, TH3I, TH3L, or TH3S).
         fEntries (float): Number of entries. (https://root.cern.ch/doc/master/classTH1.html)
         fTsumw (float): Total Sum of weights.
         fTsumw2 (float): Total Sum of squares of weights.
@@ -1432,7 +1457,9 @@ def to_TH3x(
 
     This function is for developers to create TH3* objects that can be
     written to ROOT files, to implement conversion routines. The choice of
-    TH3C, TH3D, TH3F, TH3I, or TH3S depends on the dtype of the ``data`` array.
+    TH3C, TH3D, TH3F, TH3I, TH3L, or TH3S depends on the dtype of the ``data`` array.
+    Unsigned integers are widened to the next larger signed type, since ROOT
+    has no unsigned histograms. TH3L (64-bit integers) needs ROOT 6.32 or later.
     """
     th1x = to_TH1x(
         fName=fName,
@@ -1493,6 +1520,8 @@ def to_TH3x(
         cls = uproot.models.TH.Model_TH3S_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayI):
         cls = uproot.models.TH.Model_TH3I_v4
+    elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayL64):
+        cls = uproot.models.TH.Model_TH3L_v0
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayF):
         cls = uproot.models.TH.Model_TH3F_v4
     elif isinstance(tarray_data, uproot.models.TArray.Model_TArrayD):
