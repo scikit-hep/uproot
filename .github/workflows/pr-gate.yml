@@ -13,7 +13,7 @@ name: PR Assignment Gate
 # bodies (as data, through jq) and issues via the GitHub REST API.
 on:
   schedule:
-    - cron: "17 * * * *" # hourly
+    - cron: 17 * * * *   # hourly
   workflow_dispatch:
 
 permissions: {}
