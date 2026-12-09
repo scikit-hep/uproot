@@ -8,22 +8,69 @@ Inspired in part by https://github.com/cms-sw/cmssw/blob/master/IOPool/TFileAdap
 from __future__ import annotations
 
 __lazy_modules__ = {
-    "asyncio",
     "collections.abc",
     "concurrent.futures",
     "queue",
     "uproot.exceptions",
     "uproot.source.chunk",
+    "urllib.parse",
 }
 
-import asyncio
+import concurrent.futures
 import queue
+import urllib.parse
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
 
 import uproot.exceptions
 import uproot.source.chunk
+
+_BUILTIN_NON_IO_ERRORS = (
+    TypeError,
+    AttributeError,
+    LookupError,
+    NameError,
+    SyntaxError,
+    ImportError,
+    NotImplementedError,
+    AssertionError,
+    ArithmeticError,
+    MemoryError,
+    RecursionError,
+    StopIteration,
+    StopAsyncIteration,
+)
+
+
+def _is_non_io_error(err: BaseException) -> bool:
+    return isinstance(err, (*_BUILTIN_NON_IO_ERRORS, concurrent.futures.CancelledError))
+
+
+def _sanitize_url(path: str) -> str:
+    """Strip credentials (user:pass@) and query/fragment tokens from URLs."""
+    if "://" not in path:
+        return path
+    parts = []
+    for segment in path.split("::"):
+        if "://" not in segment:
+            parts.append(segment)
+            continue
+        parsed = urllib.parse.urlsplit(segment)
+        netloc = parsed.netloc
+        if "@" in netloc:
+            netloc = netloc.rsplit("@", 1)[1]
+        parts.append(f"{parsed.scheme}://{netloc}{parsed.path}")
+    return "::".join(parts)
+
+
+def _is_future_done(future) -> bool:
+    if hasattr(future, "done"):
+        return future.done()
+    finished = getattr(future, "_finished", None)
+    if finished is not None:
+        return finished.is_set()
+    return True
 
 
 @dataclass
@@ -74,7 +121,15 @@ class SliceFuture:
                 result = self._parent.result()
             else:
                 result = self._parent.result(timeout=timeout)
-        except (Exception, asyncio.CancelledError) as err:
+        except Exception as err:
+            if _is_non_io_error(err):
+                raise
+            if (
+                isinstance(err, TimeoutError)
+                and timeout is not None
+                and not _is_future_done(self._parent)
+            ):
+                raise
             if self._description and not getattr(err, "coalesced_read", False):
                 raise _read_error(err, self._description) from err
             raise
@@ -173,14 +228,15 @@ def coalesce_requests(
     source: uproot.source.chunk.Source,
     notifications: queue.Queue,
     config: CoalesceConfig | None = None,
+    file_path: str | None = None,
 ):
     if config is None:
         config = DEFAULT_CONFIG
     all_requests = [RangeRequest(start, stop, None) for start, stop in ranges]
-    file_path = getattr(source, "_file_path_orig", source.file_path)
+    display_path = _sanitize_url(source.file_path if file_path is None else file_path)
     for merged_request in _coalesce(all_requests, config):
         future = submit_fn(merged_request.ranges())
-        merged_request.set_future(future, file_path)
+        merged_request.set_future(future, display_path)
 
     def chunkify(req: RangeRequest):
         chunk = uproot.source.chunk.Chunk(source, req.start, req.stop, req.future)
