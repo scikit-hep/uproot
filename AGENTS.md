@@ -46,4 +46,4 @@ The read path is layered: **source → reading → model → behavior → interp
 
 ## Pull requests
 
-Per CONTRIBUTING.md: significant AI assistance must be disclosed in the PR description, and PRs require meaningful human review — the human contributor remains the author.
+Per CONTRIBUTING.md: significant AI assistance must be disclosed in the PR description, and PRs require meaningful human review — the human contributor remains the author. PRs that link a `good first issue` or `help wanted` issue need the author to be assigned to it first (enforced by `.github/workflows/pr-gate.yml`), and bug-fix PRs must explain the root cause and add a regression test (see `.github/PULL_REQUEST_TEMPLATE.md`).
