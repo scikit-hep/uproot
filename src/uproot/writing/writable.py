@@ -115,7 +115,6 @@ def recreate(file_path: str | Path | IO, **options):
 
 
 def _create_or_recreate(file_path, mode, options):
-    file_path = uproot._util.regularize_path(file_path)
     compression = options.pop("compression", create.defaults["compression"])
     initial_directory_bytes = options.pop(
         "initial_directory_bytes", create.defaults["initial_directory_bytes"]
@@ -168,7 +167,6 @@ def update(file_path: str | Path | IO, **options):
     Additional options are passed as ``storage_options`` to the fsspec filesystem
     """
 
-    file_path = uproot._util.regularize_path(file_path)
     initial_directory_bytes = options.pop(
         "initial_directory_bytes", create.defaults["initial_directory_bytes"]
     )
