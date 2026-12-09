@@ -37,9 +37,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Marks the gate's own comment. A PR that already has one was closed
-          # by the gate before; if it is open again, a maintainer reopened it
-          # on purpose, so it is left alone.
+          # Marks the gate's own comment, so a PR that a maintainer reopened
+          # after a gate closure is left alone and is never commented on twice.
           marker='<!-- pr-gate: assignment -->'
 
           # Issues in this repository linked with a GitHub closing keyword:
@@ -48,14 +47,16 @@ jobs:
           target="(#|${REPO}#|https://github\\.com/${REPO}/issues/)"
 
           # Open PRs from authors who are not owners, members, collaborators,
-          # or bots, one compact JSON object per line.
+          # or bots, one compact JSON object per line. HTML comments are dropped
+          # from bodies so hidden guidance (such as the PR template's
+          # "Fixes #1234" example) is never read as an issue link.
           prs=''
           page=1
           while :; do
             batch=$(gh api "repos/${REPO}/pulls?state=open&per_page=100&page=${page}" \
               --jq '.[] | select(.user.type != "Bot")
                 | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR") | not)
-                | {number, author: .user.login, body: (.body // "")} | @json')
+                | {number, author: .user.login, body: ((.body // "") | gsub("<!--[\\s\\S]*?-->"; ""))} | @json')
             [ -n "$batch" ] || break
             prs="${prs}${batch}"$'\n'
             page=$((page + 1))
@@ -90,9 +91,26 @@ jobs:
             [ -n "$blocking" ] || continue
             blocking=${blocking# }
 
-            if gh api "repos/${REPO}/issues/${number}/comments?per_page=100" \
-                --jq '.[].body' | grep -qF "$marker"; then
-              echo "PR #${number}: reopened after a gate closure; leaving it to maintainers."
+            # If the gate already commented, either a maintainer reopened the
+            # PR on purpose (leave it alone) or an earlier close failed (retry
+            # the close without a second comment). If this lookup fails, skip
+            # the PR; the next run retries it.
+            if ! comments=$(gh api "repos/${REPO}/issues/${number}/comments?per_page=100" --jq '.[].body'); then
+              echo "::warning::Could not read comments on PR #${number}; will retry on the next run."
+              continue
+            fi
+            if grep -qF "$marker" <<< "$comments"; then
+              if ! events=$(gh api "repos/${REPO}/issues/${number}/events?per_page=100" --jq '.[].event'); then
+                echo "::warning::Could not read events on PR #${number}; will retry on the next run."
+                continue
+              fi
+              if grep -qx reopened <<< "$events"; then
+                echo "PR #${number}: reopened after a gate closure; leaving it to maintainers."
+              else
+                echo "PR #${number}: gate comment present but PR still open; retrying the close."
+                gh api -X PATCH "repos/${REPO}/pulls/${number}" -f state=closed > /dev/null \
+                  || echo "::warning::Could not close PR #${number}; will retry on the next run."
+              fi
               continue
             fi
 
@@ -108,6 +126,9 @@ jobs:
           See [Before opening a pull request](https://github.com/${REPO}/blob/main/CONTRIBUTING.md#before-opening-a-pull-request) in CONTRIBUTING.md for the full policy.
           MSG
             )
-            gh api -X POST "repos/${REPO}/issues/${number}/comments" -f body="$body" > /dev/null
-            gh api -X PATCH "repos/${REPO}/pulls/${number}" -f state=closed > /dev/null
+            # A failure on one PR must not stop the sweep; the next run retries it.
+            if ! gh api -X POST "repos/${REPO}/issues/${number}/comments" -f body="$body" > /dev/null \
+              || ! gh api -X PATCH "repos/${REPO}/pulls/${number}" -f state=closed > /dev/null; then
+              echo "::warning::Could not comment on or close PR #${number}; will retry on the next run."
+            fi
           done <<< "$prs"
