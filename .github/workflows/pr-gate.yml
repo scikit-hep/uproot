@@ -91,20 +91,27 @@ jobs:
             [ -n "$blocking" ] || continue
             blocking=${blocking# }
 
+            # Only the bot's own comments count, so an author cannot copy the
+            # marker to dodge the gate.
             # If the gate already commented, either a maintainer reopened the
             # PR on purpose (leave it alone) or an earlier close failed (retry
             # the close without a second comment). If this lookup fails, skip
             # the PR; the next run retries it.
-            if ! comments=$(gh api "repos/${REPO}/issues/${number}/comments?per_page=100" --jq '.[].body'); then
+            if ! comments=$(gh api "repos/${REPO}/issues/${number}/comments?per_page=100" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body'); then
               echo "::warning::Could not read comments on PR #${number}; will retry on the next run."
               continue
             fi
             if grep -qF "$marker" <<< "$comments"; then
-              if ! events=$(gh api "repos/${REPO}/issues/${number}/events?per_page=100" --jq '.[].event'); then
+              if ! events=$(gh api "repos/${REPO}/issues/${number}/events?per_page=100" \
+                --jq '.[] | select(.event == "reopened") | .actor.login'); then
                 echo "::warning::Could not read events on PR #${number}; will retry on the next run."
                 continue
               fi
-              if grep -qx reopened <<< "$events"; then
+              # Only a reopen by someone other than the author counts as a
+              # maintainer's decision (only the author or someone with write
+              # access can reopen a PR).
+              if [ "$(grep -vxF -e "$author" <<< "$events" | grep -c . || true)" -gt 0 ]; then
                 echo "PR #${number}: reopened after a gate closure; leaving it to maintainers."
               else
                 echo "PR #${number}: gate comment present but PR still open; retrying the close."
