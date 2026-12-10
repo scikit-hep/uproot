@@ -767,6 +767,18 @@ def _regularize_tree_step_size(ttree, step_size, entry_start, entry_stop, common
         )
 
 
+def _tree_entry_step(ttree, step_size, steps_per_file, common_keys):
+    entry_start = 0
+    entry_stop = ttree.num_entries
+    if step_size is unset:
+        assert steps_per_file is not unset  # either assigned or assumed to be 1
+        return max(1, math.ceil(entry_stop / steps_per_file))
+    ttree_step = _regularize_tree_step_size(
+        ttree, step_size, entry_start, entry_stop, common_keys
+    )
+    return max(1, int(ttree_step))
+
+
 def _get_dask_array(
     files,
     filter_name,
@@ -795,28 +807,18 @@ def _get_dask_array(
         real_options,
     )
 
-    # this is the earliest time we can deal with an unset step_size
-    if step_size is unset:
-        assert steps_per_file is not unset  # either assigned or assumed to be 1
-        total_files = len(ttrees)
-        total_entries = sum(ttree.num_entries for ttree in ttrees)
-        step_size = max(1, math.ceil(total_entries / (total_files * steps_per_file)))
-
     common_keys = _normalize_grouped_keys(ttrees[0], common_keys, full_paths)
 
     dask_dict = {}
 
-    step_sum = 0
-    for ttree in ttrees:
-        entry_start = 0
-        entry_stop = ttree.num_entries
-        ttree_step = _regularize_tree_step_size(
-            ttree, step_size, entry_start, entry_stop, common_keys
-        )
-        step_sum += int(ttree_step)
-
-    entry_step = round(step_sum / len(ttrees))
-    assert entry_step >= 1
+    entry_steps = (
+        None
+        if explicit_chunks is not None
+        else [
+            _tree_entry_step(ttree, step_size, steps_per_file, common_keys)
+            for ttree in ttrees
+        ]
+    )
 
     for key in common_keys:
         expected_dtype = _branch_or_field_numpy_dtype(ttrees[0][key])
@@ -831,6 +833,7 @@ def _get_dask_array(
             entry_stop = ttree.num_entries
 
             if explicit_chunks is None:
+                entry_step = entry_steps[i]
                 for start in range(entry_start, entry_stop, entry_step):
                     stop = min(start + entry_step, entry_stop)
                     chunks.append(stop - start)
@@ -1967,25 +1970,7 @@ def _get_dak_array(
         real_options,
     )
 
-    # this is the earliest time we can deal with an unset step_size
-    if step_size is unset:
-        assert steps_per_file is not unset  # either assigned or assumed to be 1
-        total_files = len(ttrees)
-        total_entries = sum(ttree.num_entries for ttree in ttrees)
-        step_size = max(1, math.ceil(total_entries / (total_files * steps_per_file)))
-
     common_keys = _normalize_grouped_keys(ttrees[0], common_keys, full_paths)
-
-    step_sum = 0
-    for ttree in ttrees:
-        entry_start = 0
-        entry_stop = ttree.num_entries
-        ttree_step = _regularize_tree_step_size(
-            ttree, step_size, entry_start, entry_stop, common_keys
-        )
-        step_sum += int(ttree_step)
-
-    entry_step = round(step_sum / len(ttrees))
 
     divisions = [0]
     partition_args = []
@@ -1994,6 +1979,7 @@ def _get_dak_array(
         entry_stop = ttree.num_entries
 
         if explicit_chunks is None:
+            entry_step = _tree_entry_step(ttree, step_size, steps_per_file, common_keys)
             for start in range(entry_start, entry_stop, entry_step):
                 stop = min(start + entry_step, entry_stop)
                 divisions.append(divisions[-1] + stop - start)
