@@ -1167,6 +1167,19 @@ class _ReadForUpdate:
         return self._custom_classes
 
 
+def _validate_initial_directory_bytes(initial_directory_bytes):
+    min_bytes = uproot.reading._directory_format_num_keys.size
+    if (
+        isinstance(initial_directory_bytes, bool)
+        or not uproot._util.isint(initial_directory_bytes)
+        or initial_directory_bytes < min_bytes
+    ):
+        raise ValueError(
+            f"initial_directory_bytes must be an integer >= {min_bytes}, "
+            f"not {initial_directory_bytes!r}"
+        )
+
+
 class DirectoryData(CascadeLeaf):
     """
     A :doc:`uproot.writing._cascade.CascadeLeaf` for writing the data part of a ROOT
@@ -1181,6 +1194,8 @@ class DirectoryData(CascadeLeaf):
     """
 
     def __init__(self, location, allocation, keys):
+        if allocation is not None:
+            _validate_initial_directory_bytes(allocation)
         super().__init__(location, allocation)
         self._dirty_keys = []
         self._dirty_keys_start = None
@@ -1318,6 +1333,11 @@ class DirectoryData(CascadeLeaf):
                 )
 
             tmp = self.serialize()
+            if self._allocation is not None and len(tmp) > self._allocation:
+                raise ValueError(
+                    f"directory serialization ({len(tmp)} bytes) exceeds "
+                    f"allocation ({self._allocation} bytes)"
+                )
             self._dirty_keys_start = self._location + len(tmp)
 
             sink.write(self._location, tmp)
@@ -1690,6 +1710,7 @@ class Directory(CascadeNode):
         return key
 
     def add_directory(self, sink, name, initial_directory_bytes, uuid, flush=True):
+        _validate_initial_directory_bytes(initial_directory_bytes)
         cycle = self._data.next_cycle(name)
 
         subdirectory_key = Key(
@@ -2287,6 +2308,7 @@ def create_empty(
     """
     Function to create an empty ROOT file, returning a :doc:`uproot.writing._cascade.CascadingFile`.
     """
+    _validate_initial_directory_bytes(initial_directory_bytes)
     filename = sink.file_path
     filename = "dynamic.root" if filename is None else os.path.split(filename)[-1]
     if len(filename) >= 256:
