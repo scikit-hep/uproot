@@ -137,7 +137,8 @@ def to_writable(obj):
     if isinstance(obj, uproot.model.Model):
         return obj.to_writable()
 
-    elif type(obj).__module__ == "cppyy.gbl":
+    # PyROOT objects: ROOT 6.42 moved PyROOT from cppyy to cppjit
+    elif type(obj).__module__ in ("cppyy.gbl", "cppjit.gbl"):
         import ROOT
 
         if isinstance(obj, ROOT.TObject):
