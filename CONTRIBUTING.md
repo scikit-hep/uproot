@@ -94,7 +94,21 @@ Some tests may depend on having ROOT or XRootD installed. These are covered in t
 
 ---
 
+## Before opening a pull request
+
+Newly opened `good first issue` and `help wanted` issues attract drive-by pull requests, many of them AI-generated, that patch the symptom without a diagnosis or any prior coordination. Reviewing such a pull request often takes us longer than fixing the bug ourselves. To keep review time for contributions that move the project forward, we apply three gates.
+
+1. **Assignment is required for labeled issues.** Before you open a pull request for an issue labeled `good first issue` or `help wanted`, comment on the issue with your diagnosis of the root cause and your planned approach, and wait for a maintainer to assign the issue to you. Contributors may hold **at most one active assigned issue** at a time. A pull request that links such an issue (for example with "Fixes #1234") and whose author is not assigned to it is closed automatically by the [PR assignment gate](.github/workflows/pr-gate.yml). Maintainers and collaborators are exempt.
+2. **Bug fixes need a root-cause explanation.** A bug-fix pull request must explain, in your own words, *why* the bug happens (which code path, which assumption was wrong), not only what the patch changes, and it must add a minimal regression test that fails without the change and passes with it, in a new file named `tests/test_<issue-number>_<short_description>.py`. The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) has a section for this. Bug-fix pull requests without a human-verified root-cause explanation, including unvetted AI-generated patches, will be **closed without review**.
+3. **You are accountable for AI-assisted code.** AI tools are allowed (see [AI-assisted contributions](#-ai-assisted-contributions)), but you are fully responsible for understanding, testing, and defending every line of code you submit.
+
+If your pull request was closed by these gates, that is not a judgement on you: follow the steps above and we will be glad to reopen it or review a new one.
+
+---
+
 ## 🔃 Submitting a Pull Request
+
+First check that the gates in [Before opening a pull request](#before-opening-a-pull-request) are met. Then:
 
 1. Make sure all tests pass and your code is cleanly formatted.
 2. Push your changes to your fork:
@@ -102,7 +116,7 @@ Some tests may depend on having ROOT or XRootD installed. These are covered in t
    git push origin YOUR_USERNAME/my-cool-feature
    ```
 3. Open a pull request (PR) from your fork to the `main` branch of [scikit-hep/uproot](https://github.com/scikit-hep/uproot).
-4. Fill in the PR template and explain what you did and why.
+4. Fill in the PR template and explain what you did and why. For a bug fix, include the root cause and a regression test. The PR title must follow [Conventional Commits](https://www.conventionalcommits.org/) (for example `fix: ...` or `feat: ...`); a check enforces this and sets the `type/...` label.
 5. Be responsive to feedback from reviewers—we’re all here to help!
 
 ---
@@ -120,7 +134,7 @@ When using AI tools:
 
 Contributors are responsible for the correctness, maintainability, and long-term impact of all submitted changes, regardless of whether AI tools were used.
 
-Pull requests that do not meet these expectations may be closed without review.
+Pull requests that do not meet these expectations may be closed without review. Bug-fix pull requests must also meet the root-cause requirement in [Before opening a pull request](#before-opening-a-pull-request).
 
 ---
 
@@ -132,6 +146,8 @@ Pull requests that do not meet these expectations may be closed without review.
    - Expected vs. actual behavior
    - Version info (`python -m uproot --version`)
    - Any relevant stack trace or logs
+
+If you want to fix an existing issue yourself, say so in a comment on the issue. Maintainers can assign it to you. For issues labeled `good first issue` or `help wanted`, assignment is required before you open a pull request: see [Before opening a pull request](#before-opening-a-pull-request).
 
 ---
 
