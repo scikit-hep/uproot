@@ -28,3 +28,14 @@ def test_pyroot_tnamed_can_be_written(tmp_path):
         f["n"] = ROOT.TNamed("n", "the title")
     with uproot.open(tmp_path / "out.root") as f:
         assert f["n"].member("fTitle") == "the title"
+
+
+def test_pyroot_namespaced_class_can_be_written(tmp_path):
+    # classes in a C++ namespace have a longer module, e.g. "cppjit.gbl.RooStats"
+    with uproot.recreate(tmp_path / "out.root") as f:
+        f["mc"] = ROOT.RooStats.ModelConfig("mc", "the title")
+    with uproot.open(tmp_path / "out.root") as f:
+        assert f.classnames() == {"mc;1": "RooStats::ModelConfig"}
+    tf = ROOT.TFile.Open(str(tmp_path / "out.root"))
+    assert tf.Get("mc").GetTitle() == "the title"
+    tf.Close()
