@@ -26,7 +26,13 @@ import fsspec.implementations.cached
 import uproot
 import uproot.source.chunk
 import uproot.source.futures
-from uproot.source.coalesce import CoalesceConfig, coalesce_requests
+from uproot.source.coalesce import (
+    CoalesceConfig,
+    _is_non_io_error,
+    _read_error,
+    _sanitize_url,
+    coalesce_requests,
+)
 
 # Patterns for known problematic servers
 _PATTERN_WEBDAV = re.compile(r"https?://.+/remote\.php/dav/public-files/.+")
@@ -132,7 +138,15 @@ class FSSpecSource(uproot.source.chunk.Source):
         self._num_requests += 1
         self._num_requested_chunks += 1
         self._num_requested_bytes += stop - start
-        data = self._fs.cat_file(self._file_path, start=start, end=stop)
+        try:
+            data = self._fs.cat_file(self._file_path, start=start, end=stop)
+        except Exception as err:
+            if _is_non_io_error(err):
+                raise
+            description = (
+                f"{_sanitize_url(self._file_path_orig)!r} bytes {start}:{stop}"
+            )
+            raise _read_error(err, description) from err
         future = uproot.source.futures.TrivialFuture(data)
         return uproot.source.chunk.Chunk(self, start, stop, future)
 
@@ -190,9 +204,13 @@ class FSSpecSource(uproot.source.chunk.Source):
             if uproot._util.wasm:
                 # Threads can't be spawned in pyodide yet, so we run the function directly
                 # and return a future that is already resolved.
-                return uproot.source.futures.TrivialFuture(
-                    self._fs.cat_ranges(paths=paths, starts=starts, ends=ends)
-                )
+                try:
+                    result = self._fs.cat_ranges(paths=paths, starts=starts, ends=ends)
+                except Exception as err:
+                    if _is_non_io_error(err):
+                        raise
+                    result = [err] * len(request_ranges)
+                return uproot.source.futures.TrivialFuture(result)
             # _cat_ranges is async while cat_ranges is not. Avoid the native
             # async path for caching filesystems, whose _cat_ranges is not async.
             is_caching = isinstance(
@@ -210,7 +228,12 @@ class FSSpecSource(uproot.source.chunk.Source):
         if coalesce_config is None:
             coalesce_config = self._coalesce_config
         return coalesce_requests(
-            ranges, submit, self, notifications, config=coalesce_config
+            ranges,
+            submit,
+            self,
+            notifications,
+            config=coalesce_config,
+            file_path=self._file_path_orig,
         )
 
     @property
