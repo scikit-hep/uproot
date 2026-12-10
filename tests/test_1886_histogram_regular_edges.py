@@ -57,6 +57,29 @@ def test_float32_histogram_edges_are_still_regular(tmp_path):
     assert len(h.axis().member("fXbins")) == 0
 
 
+@pytest.mark.parametrize(
+    "edges",
+    [
+        np.array([0, 100, 201], dtype=np.uint8),
+        np.array([250, 251, 253], dtype=np.uint8),
+        np.array([-100, 0, 101], dtype=np.int8),
+        np.array([-30000, 0, 30001], dtype=np.int16),
+    ],
+)
+def test_integer_edges(tmp_path, edges):
+    # integer edges are compared as float64: no overflow warning, and a
+    # half-bin difference is not taken as rounding error
+    h = roundtrip(tmp_path, (np.ones(len(edges) - 1), edges))
+
+    assert h.axis().edges().tolist() == edges.tolist()
+
+
+def test_regular_integer_edges(tmp_path):
+    h = roundtrip(tmp_path, (np.ones(2), np.array([-100, 0, 100], dtype=np.int8)))
+
+    assert len(h.axis().member("fXbins")) == 0
+
+
 def test_plottable_histogram_axis():
     # axes of PlottableHistograms that are not boost-histograms
     fXbins_maybe_regular = uproot.writing.identify._fXbins_maybe_regular

@@ -634,7 +634,13 @@ def _edges_are_regular(edges):
     # compare in bin widths: numpy.allclose's default tolerances depend on the
     # scale and offset of the axis, so they could take variable bins as regular;
     # a few ulps of the edges' own dtype still pass (float32 np.histogram edges)
-    width = (edges[-1] - edges[0]) / max(len(edges) - 1, 1)
+    # known limit: float32 edges far from zero (e.g. Unix times) can still pass
+    # as regular when every edge is within 4 ulps of a uniform grid, as on main
+    if not numpy.issubdtype(edges.dtype, numpy.floating):
+        # integer ulps (numpy.spacing gives float16 for int8) would be too
+        # coarse, and the subtraction below would overflow
+        edges = edges.astype(numpy.float64)
+    width = (float(edges[-1]) - float(edges[0])) / max(len(edges) - 1, 1)
     uniform = numpy.linspace(edges[0], edges[-1], len(edges))
     atol = max(1e-5 * abs(width), 4 * numpy.spacing(numpy.max(numpy.abs(edges))))
     return numpy.allclose(edges, uniform, rtol=0, atol=atol)
