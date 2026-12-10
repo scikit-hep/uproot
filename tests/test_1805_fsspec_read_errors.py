@@ -196,8 +196,14 @@ def test_chunks_converts_wasm_directly_raised_cat_ranges_error(
         with pytest.raises(CoalescedReadError, match="bytes 0:40") as excinfo:
             chunk.wait()
 
-    assert excinfo.value.__cause__ is DROPPED_CONNECTION
-    assert direct_fail_file in str(excinfo.value)
+        assert excinfo.value.__cause__ is DROPPED_CONNECTION
+        assert direct_fail_file in str(excinfo.value)
+
+        monkeypatch.setattr(
+            DirectFailMemoryFileSystem, "cat_ranges_error", TypeError("bad argument")
+        )
+        with pytest.raises(TypeError, match="bad argument"):
+            source.chunks([(0, 40)], queue.Queue())
 
 
 @pytest.mark.parametrize(
@@ -242,6 +248,37 @@ def test_slice_future_local_wait_timeout_not_wrapped():
     with pytest.raises(TimeoutError, match="bytes 0:8") as excinfo_done:
         done_sliced.result(timeout=0.001)
     assert getattr(excinfo_done.value, "coalesced_read", False)
+
+    # uproot.source.futures.Future uses _finished instead of done().
+    uproot_future = uproot.source.futures.Future(lambda: None, ())
+    uproot_sliced = SliceFuture(uproot_future, 0, "'root://host/file.root' bytes 0:8")
+    with pytest.raises(TimeoutError) as excinfo_uproot:
+        uproot_sliced.result(timeout=0.001)
+    assert not getattr(excinfo_uproot.value, "coalesced_read", False)
+
+    def raise_timeout():
+        raise TimeoutError("backend timed out")
+
+    done_uproot_future = uproot.source.futures.Future(raise_timeout, ())
+    done_uproot_future._run()
+    done_uproot_sliced = SliceFuture(
+        done_uproot_future, 0, "'root://host/file.root' bytes 0:8"
+    )
+    with pytest.raises(TimeoutError, match="bytes 0:8") as excinfo_uproot_done:
+        done_uproot_sliced.result(timeout=0.001)
+    assert getattr(excinfo_uproot_done.value, "coalesced_read", False)
+
+    # Fallback for custom futures without done() or _finished.
+    class BareTimeoutFuture:
+        def result(self, timeout=None):
+            raise TimeoutError("bare timeout")
+
+    bare_sliced = SliceFuture(
+        BareTimeoutFuture(), 0, "'root://host/file.root' bytes 0:8"
+    )
+    with pytest.raises(TimeoutError, match="bytes 0:8") as excinfo_bare:
+        bare_sliced.result(timeout=0.001)
+    assert getattr(excinfo_bare.value, "coalesced_read", False)
 
 
 @pytest.mark.parametrize("open_files", [True, False])
