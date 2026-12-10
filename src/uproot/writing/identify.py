@@ -412,7 +412,7 @@ def to_writable(obj):
 
             fNbins = len(edges) - 1
             fXmin, fXmax = edges[0], edges[-1]
-            if numpy.allclose(edges, numpy.linspace(fXmin, fXmax, len(edges))):
+            if _edges_are_regular(edges):
                 edges = numpy.array([], dtype=">f8")
             else:
                 edges = edges.astype(">f8")
@@ -459,14 +459,14 @@ def to_writable(obj):
 
             fXaxis_fNbins = len(xedges) - 1
             fXmin, fXmax = xedges[0], xedges[-1]
-            if numpy.allclose(xedges, numpy.linspace(fXmin, fXmax, len(xedges))):
+            if _edges_are_regular(xedges):
                 xedges = numpy.array([], dtype=">f8")
             else:
                 xedges = xedges.astype(">f8")
 
             fYaxis_fNbins = len(yedges) - 1
             fYmin, fYmax = yedges[0], yedges[-1]
-            if numpy.allclose(yedges, numpy.linspace(fYmin, fYmax, len(yedges))):
+            if _edges_are_regular(yedges):
                 yedges = numpy.array([], dtype=">f8")
             else:
                 yedges = yedges.astype(">f8")
@@ -529,21 +529,21 @@ def to_writable(obj):
 
             fXaxis_fNbins = len(xedges) - 1
             fXmin, fXmax = xedges[0], xedges[-1]
-            if numpy.allclose(xedges, numpy.linspace(fXmin, fXmax, len(xedges))):
+            if _edges_are_regular(xedges):
                 xedges = numpy.array([], dtype=">f8")
             else:
                 xedges = xedges.astype(">f8")
 
             fYaxis_fNbins = len(yedges) - 1
             fYmin, fYmax = yedges[0], yedges[-1]
-            if numpy.allclose(yedges, numpy.linspace(fYmin, fYmax, len(yedges))):
+            if _edges_are_regular(yedges):
                 yedges = numpy.array([], dtype=">f8")
             else:
                 yedges = yedges.astype(">f8")
 
             fZaxis_fNbins = len(zedges) - 1
             fZmin, fZmax = zedges[0], zedges[-1]
-            if numpy.allclose(zedges, numpy.linspace(fZmin, fZmax, len(zedges))):
+            if _edges_are_regular(zedges):
                 zedges = numpy.array([], dtype=">f8")
             else:
                 zedges = zedges.astype(">f8")
@@ -630,10 +630,19 @@ def _axis_edges_and_labels(axis, boost_histogram):
     return numpy.append(pairs[:, 0], pairs[-1, 1]), None
 
 
+def _edges_are_regular(edges):
+    # compare in bin widths: numpy.allclose's default tolerances depend on the
+    # scale and offset of the axis, so they could take variable bins as regular;
+    # a few ulps of the edges' own dtype still pass (float32 np.histogram edges)
+    width = (edges[-1] - edges[0]) / max(len(edges) - 1, 1)
+    uniform = numpy.linspace(edges[0], edges[-1], len(edges))
+    atol = max(1e-5 * abs(width), 4 * numpy.spacing(numpy.max(numpy.abs(edges))))
+    return numpy.allclose(edges, uniform, rtol=0, atol=atol)
+
+
 def _fXbins_maybe_regular(axis, edges, boost_histogram):
     if boost_histogram is None:
-        fXmin, fXmax = edges[0], edges[-1]
-        if numpy.allclose(edges, numpy.linspace(fXmin, fXmax, len(edges))):
+        if _edges_are_regular(edges):
             return numpy.array([], dtype=">f8")
         else:
             return edges.astype(">f8")
