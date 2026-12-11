@@ -119,7 +119,7 @@ def test_axes(tmp_path, name, storage):
         expected = np.zeros(n + 2)
         np.add.at(expected, index + 1, w**2)
         assert np.asarray(p.member("fBinSumw2")) == pytest.approx(expected)
-        assert p.member("fEntries") == pytest.approx(w.sum())
+        assert p.member("fEntries") == pytest.approx(w.sum() ** 2 / (w**2).sum())
 
     inside = (index >= 0) & (index < n)
     for member, values in [
@@ -473,13 +473,21 @@ def _modified(change):
         (_modified(lambda h: h), 3, 1.0),
         (_modified(lambda h: h.copy()), 3, 1.0),
         # the bins changed, so the statistics are recomputed from the bins
-        (_modified(lambda h: h + h), 7, 6.5),
-        (_modified(lambda h: h.fill([0.5], sample=[3.0], weight=[1.0])), 4.5, 3.75),
-        (_modified(lambda h: h.fill([0.5], sample=[3.0], weight=[1e-9])), 3.5, 3.25),
+        (_modified(lambda h: h + h), 7.0**2 / 10.5, 6.5),
+        (
+            _modified(lambda h: h.fill([0.5], sample=[3.0], weight=[1.0])),
+            4.5**2 / 6.25,
+            3.75,
+        ),
+        (
+            _modified(lambda h: h.fill([0.5], sample=[3.0], weight=[1e-9])),
+            (3.5 + 1e-9) ** 2 / (5.25 + 1e-18),
+            3.25,
+        ),
         # the total weight is the same, but not the bins' (3 and 0.5)
         (
             _modified(lambda h: h.fill([0.5, 1.5], sample=[3.0, 3.0], weight=[1, -1])),
-            3.5,
+            3.5**2 / 7.25,
             2.25,
         ),
     ],
