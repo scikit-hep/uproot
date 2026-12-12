@@ -6,6 +6,8 @@ This module defines a versionless model of ``TString``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"uproot._awkwardforth"}
+
 import uproot
 import uproot._awkwardforth
 

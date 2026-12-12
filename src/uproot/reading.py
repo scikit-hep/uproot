@@ -10,6 +10,14 @@ and :doc:`uproot.reading.ReadOnlyKey` (``TKey``).
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "pathlib",
+    "typing",
+    "uproot.behaviors.TBranch",
+    "uproot.source.fsspec",
+    "uuid",
+}
+
 import re
 import struct
 import sys

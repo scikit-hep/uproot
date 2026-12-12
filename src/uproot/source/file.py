@@ -14,6 +14,8 @@ If the filesystem or operating system does not support memory-mapped files, the
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy", "queue", "uproot.source.futures"}
+
 import os.path
 import queue
 

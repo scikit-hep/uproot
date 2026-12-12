@@ -21,6 +21,16 @@ by the :doc:`uproot.interpretation.library.Library`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "contextlib",
+    "json",
+    "numpy",
+    "threading",
+    "uproot._awkwardforth",
+    "uproot.interpretation.known_forth",
+}
+
 import contextlib
 import json
 import threading
@@ -684,25 +694,16 @@ def _unravel_members(members):
 def _strided_awkward_form(awkward, classname, members, file, context):
     contents = {}
     for name, member in members:
-        if not context["header"] and name in ("@num_bytes", "@instance_version"):
-            pass
-        elif not context["tobject_header"] and name in (
-            None,
-            "@num_bytes",
-            "@instance_version",
-            "@fUniqueID",
-            "@fBits",
-            "@pidf",
-        ):
-            pass
+        # _strided_to_awkward leaves the "@" members out of the array
+        if name.startswith("@"):
+            continue
+        if isinstance(member, AsStridedObjects):
+            cname = uproot.model.classname_decode(member._model.__name__)[0]
+            contents[name] = _strided_awkward_form(
+                awkward, cname, member._members, file, context
+            )
         else:
-            if isinstance(member, AsStridedObjects):
-                cname = uproot.model.classname_decode(member._model.__name__)[0]
-                contents[name] = _strided_awkward_form(
-                    awkward, cname, member._members, file, context
-                )
-            else:
-                contents[name] = uproot._util.awkward_form(member, file, context)
+            contents[name] = uproot._util.awkward_form(member, file, context)
 
     return awkward.forms.RecordForm(
         list(contents.values()),
