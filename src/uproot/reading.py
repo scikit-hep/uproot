@@ -683,6 +683,14 @@ in file {file_path}""")
         """
         return DetachedFile(self)
 
+    def _shutdown_executors(self):
+        decompression_executor = getattr(self, "_decompression_executor", None)
+        if hasattr(decompression_executor, "shutdown"):
+            decompression_executor.shutdown()
+        interpretation_executor = getattr(self, "_interpretation_executor", None)
+        if hasattr(interpretation_executor, "shutdown"):
+            interpretation_executor.shutdown()
+
     def close(self):
         """
         Explicitly close the file.
@@ -696,15 +704,12 @@ in file {file_path}""")
         :ref:`uproot.reading.ReadOnlyFile.object_cache` would still be
         accessible.
         """
-        source = getattr(self, "_source", None)
-        if hasattr(source, "close"):
-            source.close()
-        decompression_executor = getattr(self, "_decompression_executor", None)
-        if hasattr(decompression_executor, "shutdown"):
-            decompression_executor.shutdown()
-        interpretation_executor = getattr(self, "_interpretation_executor", None)
-        if hasattr(interpretation_executor, "shutdown"):
-            interpretation_executor.shutdown()
+        try:
+            source = getattr(self, "_source", None)
+            if hasattr(source, "close"):
+                source.close()
+        finally:
+            self._shutdown_executors()
 
     def __del__(self):
         self.close()
@@ -731,7 +736,10 @@ in file {file_path}""")
         return self
 
     def __exit__(self, exception_type, exception_value, traceback):
-        self.close()
+        try:
+            self._source.__exit__(exception_type, exception_value, traceback)
+        finally:
+            self._shutdown_executors()
 
     @property
     def source(self):
@@ -1547,7 +1555,7 @@ class ReadOnlyDirectory(Mapping):
         return self
 
     def __exit__(self, exception_type, exception_value, traceback):
-        self._file.source.__exit__(exception_type, exception_value, traceback)
+        self._file.__exit__(exception_type, exception_value, traceback)
 
     @property
     def created_on(self):
