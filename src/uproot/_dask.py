@@ -1871,6 +1871,19 @@ def _drop_partly_common_fields(common_keys, keys_per_file):
     return [key for key in common_keys if key not in partly_common]
 
 
+def _has_unknown_interpretation(branch):
+    """Return True if *branch* or any nested AsGrouped sub-branch has UnknownInterpretation."""
+    interp = branch.interpretation
+    if isinstance(interp, uproot.interpretation.identify.UnknownInterpretation):
+        return True
+    if isinstance(interp, uproot.interpretation.grouped.AsGrouped):
+        return any(
+            _has_unknown_interpretation(branch[subname])
+            for subname in interp.subbranches
+        )
+    return False
+
+
 def _normalize_grouped_keys(ttree, common_keys, full_paths):
     """Normalise AsGrouped branches in common_keys according to which of their children also
     appear in common_keys:
@@ -1890,6 +1903,9 @@ def _normalize_grouped_keys(ttree, common_keys, full_paths):
             ttree[k].interpretation,
             uproot.interpretation.grouped.AsGrouped,
         ):
+            continue
+        if _has_unknown_interpretation(ttree[k]):
+            parent_keys_to_remove.add(k)
             continue
         if full_paths:
             all_child_keys = [
