@@ -1952,21 +1952,28 @@ class ReadOnlyDirectory(Mapping):
 
     def _is_key_with_slash(self, where):
         """
-        True if ``where``, with an optional cycle number, is the name of a key in
-        this directory that has a slash (``/``) in it, which ROOT can write with
-        ``obj.Write("a/b")``. Such a name is looked up as it is, not as a path.
+        True if ``where`` is the name of a key in this directory that has a slash
+        (``/``) in it, which ROOT can write with ``obj.Write("a/b")``. If ``where``
+        has a cycle number (``;N``), the key must also have that cycle. Such a
+        name is looked up as it is, not as a path.
         """
         if "/" not in where:
             return False
+        cycle = None
         if ";" in where:
             at = where.rindex(";")
             try:
-                int(where[at + 1 :])
+                cycle = int(where[at + 1 :])
             except ValueError:
                 pass
             else:
                 where = where[:at]
-        return where in self._keys_lookup
+        indices = self._keys_lookup.get(where)
+        if not indices:
+            return False
+        if cycle is None:
+            return True
+        return any(self._keys[index].fCycle == cycle for index in indices)
 
     def descent_into_path(self, where):
         items = re.split("[:/]", where)
@@ -2136,12 +2143,13 @@ class ReadOnlyDirectory(Mapping):
             step = last = self
 
             for i, item in enumerate(items):
+                if isinstance(step, ReadOnlyDirectory):
+                    rest = "/".join(items[i:])
+                    if step._is_key_with_slash(rest):
+                        return step.key(rest).get()
                 if item != "":
                     if isinstance(step, ReadOnlyDirectory):
-                        rest = "/".join(items[i:])
-                        if step._is_key_with_slash(rest):
-                            return step.key(rest).get()
-                        elif ":" in item and item not in step:
+                        if ":" in item and item not in step:
                             index = item.index(":")
                             head, tail = item[:index], item[index + 1 :]
                             last = step
