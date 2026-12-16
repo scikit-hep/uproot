@@ -1157,8 +1157,7 @@ class _ReadForUpdate:
 def _validate_initial_directory_bytes(initial_directory_bytes):
     min_bytes = uproot.reading._directory_format_num_keys.size
     if (
-        isinstance(initial_directory_bytes, bool)
-        or not uproot._util.isint(initial_directory_bytes)
+        not uproot._util.isint(initial_directory_bytes)
         or initial_directory_bytes < min_bytes
     ):
         raise ValueError(

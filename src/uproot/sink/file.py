@@ -248,13 +248,13 @@ class FileSink:
     def _write_all(self, data) -> int:
         view = memoryview(data).cast("B")
         total = len(view)
-        if total == 0:
-            return 0
         written = 0
         while written < total:
             chunk = data if written == 0 else view[written:]
             n = self._file.write(chunk)
-            if n is None or n <= 0:
+            if n is None:
+                return total
+            if n <= 0:
                 raise OSError(
                     f"could not write {total} bytes to the file (wrote {written}){self.in_path}"
                 )

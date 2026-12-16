@@ -75,6 +75,13 @@ class _ZeroWriteBytesIO(io.BytesIO):
         return 0
 
 
+class _NoneReturningBytesIO(io.BytesIO):
+    """File-like object whose write() writes all bytes and returns None."""
+
+    def write(self, b):
+        super().write(b)
+
+
 def test_file_sink_partial_write_completes_all_bytes():
     buf = _PartialWriteBytesIO(max_chunk=3)
     sink = uproot.sink.file.FileSink(buf)
@@ -93,6 +100,16 @@ def test_file_sink_zero_progress_write_raises():
     sink = uproot.sink.file.FileSink(buf)
     with pytest.raises(OSError, match="could not write"):
         sink.write(0, b"hello")
+
+
+def test_file_sink_none_returning_write_completes():
+    buf = _NoneReturningBytesIO()
+    with uproot.recreate(buf) as f:
+        f["x"] = "hello"
+        raw = buf.getvalue()
+
+    with uproot.open(io.BytesIO(raw)) as f:
+        assert f["x"] == "hello"
 
 
 def test_recreate_with_partial_writing_stream_roundtrip():
