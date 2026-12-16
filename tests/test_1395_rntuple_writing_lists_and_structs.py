@@ -122,45 +122,41 @@ def test_writing_then_reading_with_ROOT(tmp_path, capfd):
     RT.Show(2)
     RT.Show(4)
     out = capfd.readouterr().out
-    assert "* N-Tuple : ntuple" in out
-    assert "* Entries : 6" in out
-    assert "* Field 1            : bool (bool)" in out
-    assert "* Field 2            : int (std::int64_t)" in out
-    assert "* Field 3            : float (double)" in out
-    assert "* Field 4            : jagged_list (std::vector<std::int64_t>)" in out
+    assert "Tuple : ntuple" in out
+    assert "Entries : 6" in out
+    assert "Field 1            : bool (bool)" in out
+    assert "Field 2            : int (std::int64_t)" in out
+    assert "Field 3            : float (double)" in out
+    assert "Field 4            : jagged_list (std::vector<std::int64_t>)" in out
     assert (
-        "* Field 5            : nested_list (std::vector<std::vector<std::int64_t>>)"
+        "Field 5            : nested_list (std::vector<std::vector<std::int64_t>>)"
         in out
     )
-    assert "* Field 6            : string (std::string)" in out
-    assert "* Field 7            : utf8_string (std::string)" in out
-    assert "* Field 8            : regular (std::array<std::int64_t,3>)" in out
-    assert "* Field 9            : numpy_regular (std::array<std::int64_t,3>)" in out
-    assert "* Field 10           : struct" in out
-    assert "* Field 11           : struct_list" in out
-    assert "* Field 12           : tuple (std::tuple<std::int64_t,std::int64_t>)" in out
+    assert "Field 6            : string (std::string)" in out
+    assert "Field 7            : utf8_string (std::string)" in out
+    assert "Field 8            : regular (std::array<std::int64_t,3>)" in out
+    assert "Field 9            : numpy_regular (std::array<std::int64_t,3>)" in out
+    assert "Field 10           : struct" in out
+    assert "Field 11           : struct_list" in out
+    assert "Field 12           : tuple (std::tuple<std::int64_t,std::int64_t>)" in out
     assert (
-        "* Field 13           : tuple_list (std::vector<std::tuple<std::int64_t>>)"
+        "Field 13           : tuple_list (std::vector<std::tuple<std::int64_t>>)" in out
+    )
+    assert "Field 14           : optional (std::optional<std::int64_t>)" in out
+    assert "Field 15           : union (std::variant<std::int64_t,std::string>)" in out
+    assert (
+        "Field 16           : optional_union (std::variant<std::optional<std::int64"
         in out
     )
-    assert "* Field 14           : optional (std::optional<std::int64_t>)" in out
+    assert "Field 17           : list_array (std::vector<std::int64_t>)" in out
     assert (
-        "* Field 15           : union (std::variant<std::int64_t,std::string>)" in out
+        "Field 18           : indexed_option_array (std::optional<std::int64_t>)" in out
     )
     assert (
-        "* Field 16           : optional_union (std::variant<std::optional<std::int64..."
+        "Field 19           : indexed_option_array32 (std::optional<std::int64_t>)"
         in out
     )
-    assert "* Field 17           : list_array (std::vector<std::int64_t>)" in out
-    assert (
-        "* Field 18           : indexed_option_array (std::optional<std::int64_t>)"
-        in out
-    )
-    assert (
-        "* Field 19           : indexed_option_array32 (std::optional<std::int64_t>)"
-        in out
-    )
-    assert "* Field 20           : indexed_array (std::int64_t)" in out
+    assert "Field 20           : indexed_array (std::int64_t)" in out
 
 
 @inputs

@@ -39,6 +39,10 @@ jobs:
             python-version: '3.14'
             root-version: latest
             coverage: true
+          # ROOT 6.42 is not on conda-forge yet, so it is installed from PyPI
+          - platform: ubuntu-latest
+            python-version: '3.13'
+            root-version: '6.42'
           # Many optional and test dependencies don't have Python 3.15 wheels
           # yet, so only install the core test dependencies
           - platform: ubuntu-latest
@@ -101,6 +105,11 @@ jobs:
       - name: Pip install the package
         if: ${{ !matrix.core-deps }}
         run: uv pip install --system -e. --group=dev
+
+      - name: Install ROOT 6.42 from PyPI
+        if: matrix.root-version == '6.42'
+        # PyPI only has pre-releases of ROOT so far
+        run: uv pip install --system --prerelease=allow "ROOT==6.42.*"
 
       - name: Pip install the package with core test dependencies
         if: matrix.core-deps
