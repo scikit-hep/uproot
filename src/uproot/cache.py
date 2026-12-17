@@ -14,6 +14,8 @@ total number of bytes, as reported by ``nbytes``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"threading"}
+
 import threading
 from collections.abc import MutableMapping
 

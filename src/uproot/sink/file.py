@@ -11,6 +11,15 @@ context manager (Python's ``with`` statement) to ensure that files are properly 
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "fsspec",
+    "fsspec.implementations.cached",
+    "io",
+    "numbers",
+    "typing",
+    "uproot._util",
+}
+
 import io
 import numbers
 import os
@@ -245,6 +254,22 @@ class FileSink:
     def in_path(self) -> str:
         return f"\n\nin path: {self.file_path}" if self.file_path is not None else ""
 
+    def _write_all(self, data) -> int:
+        view = memoryview(data).cast("B")
+        total = len(view)
+        written = 0
+        while written < total:
+            chunk = data if written == 0 else view[written:]
+            n = self._file.write(chunk)
+            if n is None:
+                return total
+            if n <= 0:
+                raise OSError(
+                    f"could not write {total} bytes to the file (wrote {written}){self.in_path}"
+                )
+            written += n
+        return written
+
     def write(self, location: int, serialization) -> int:
         """
         Args:
@@ -256,7 +281,7 @@ class FileSink:
         """
         self._ensure()
         self._file.seek(location)
-        return self._file.write(serialization)
+        return self._write_all(serialization)
 
     def set_file_length(self, length: int):
         """
@@ -268,7 +293,7 @@ class FileSink:
         self._file.seek(0, os.SEEK_END)
         missing = length - self._file.tell()
         if missing > 0:
-            self._file.write(b"\x00" * missing)
+            self._write_all(b"\x00" * missing)
 
     def read(self, location: int, num_bytes: int, insist: bool = True) -> bytes:
         """

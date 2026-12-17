@@ -28,7 +28,7 @@ CannotBeAwkward = uproot.interpretation.objects.CannotBeAwkward
 CannotBeForth = uproot.interpretation.objects.CannotBeForth
 CannotBeStrided = uproot.interpretation.objects.CannotBeStrided
 
-DTYPES = {"C": "i1", "S": "i2", "I": "i4", "F": "f4", "D": "f8"}
+DTYPES = {"C": "i1", "S": "i2", "I": "i4", "L": "i8", "F": "f4", "D": "f8"}
 
 MODELS = sorted(
     (
@@ -531,6 +531,7 @@ STAND_INS = {
         "TArrayC",
         "TArrayS",
         "TArrayI",
+        "TArrayL64",
         "TArrayF",
         "TArrayD",
         "TH1",

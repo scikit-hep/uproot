@@ -6,6 +6,8 @@ This module defines versioned models for ``TLeaf`` and its subclasses.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"uproot._util", "uproot.deserialization", "uproot.serialization"}
+
 import struct
 
 import numpy
@@ -2089,6 +2091,173 @@ class Model_TH1I(uproot.model.DispatchByVersion):
     known_versions = {3: Model_TH1I_v3}
 
 
+class Model_TH1L_v0(uproot.behaviors.TH1.TH1, uproot.model.VersionedModel):
+    """
+    A :doc:`uproot.model.VersionedModel` for ``TH1L`` version 0.
+    """
+
+    def read_members(self, chunk, cursor, context, file):
+        if uproot._awkwardforth.get_forth_obj(context) is not None:
+            raise uproot.interpretation.objects.CannotBeForth()
+        if self.is_memberwise:
+            raise NotImplementedError(
+                f"""memberwise serialization of {type(self).__name__}
+in file {self.file.file_path}"""
+            )
+        self._bases.append(
+            file.class_named("TH1", 8).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+        self._bases.append(
+            file.class_named("TArrayL64", 1).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+
+    def read_member_n(self, chunk, cursor, context, file, member_index):
+        if member_index == 0:
+            self._bases.append(
+                file.class_named("TH1", 8).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+        if member_index == 1:
+            self._bases.append(
+                file.class_named("TArrayL64", 1).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+
+    @classmethod
+    def strided_interpretation(
+        cls, file, header=False, tobject_header=True, breadcrumbs=(), original=None
+    ):
+        if cls in breadcrumbs:
+            raise uproot.interpretation.objects.CannotBeStrided(
+                "classes that can contain members of the same type cannot be strided because the depth of instances is unbounded"
+            )
+        breadcrumbs = (*breadcrumbs, cls)
+        members = [(None, None)]
+        if header:
+            members.append(("@num_bytes", numpy.dtype(">u4")))
+            members.append(("@instance_version", numpy.dtype(">u2")))
+        members.extend(
+            file.class_named("TH1", 8)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        members.extend(
+            file.class_named("TArrayL64", 1)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        return uproot.interpretation.objects.AsStridedObjects(
+            cls, members, original=original
+        )
+
+    @classmethod
+    def awkward_form(cls, file, context):
+        from awkward.forms import RecordForm
+
+        if cls in context["breadcrumbs"]:
+            raise uproot.interpretation.objects.CannotBeAwkward(
+                "classes that can contain members of the same type cannot be Awkward Arrays because the depth of instances is unbounded"
+            )
+        context = context.copy()
+        context["breadcrumbs"] = context["breadcrumbs"] + (cls,)
+        contents = {}
+        if context["header"]:
+            contents["@num_bytes"] = uproot._util.awkward_form(
+                numpy.dtype("u4"), file, context
+            )
+            contents["@instance_version"] = uproot._util.awkward_form(
+                numpy.dtype("u2"), file, context
+            )
+        tmp_awkward_form = file.class_named("TH1", 8).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        tmp_awkward_form = file.class_named("TArrayL64", 1).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        return RecordForm(
+            list(contents.values()),
+            list(contents.keys()),
+            parameters={"__record__": "TH1L"},
+        )
+
+    base_names_versions = [("TH1", 8), ("TArrayL64", 1)]
+    member_names = []
+    class_flags = {}
+
+    class_rawstreamers = (
+        _rawstreamer_TCollection_v3,
+        _rawstreamer_TSeqCollection_v0,
+        _rawstreamer_TList_v5,
+        _rawstreamer_THashList_v0,
+        _rawstreamer_TAttAxis_v4,
+        _rawstreamer_TAxis_v10,
+        _rawstreamer_TAttMarker_v2,
+        _rawstreamer_TAttFill_v2,
+        _rawstreamer_TAttLine_v2,
+        _rawstreamer_TString_v2,
+        _rawstreamer_TObject_v1,
+        _rawstreamer_TNamed_v1,
+        _rawstreamer_TH1_v8,
+        (
+            None,
+            b"@\x00\x01Y\xff\xff\xff\xffTStreamerInfo\x00@\x00\x01C\x00\n@\x00\x00\x12\x00\x01\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x04TH1L\x00\xe7a\x89y\x00\x00\x00\x00@\x00\x01\x1f\xff\xff\xff\xffTObjArray\x00@\x00\x01\r\x00\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00@\x00\x00z\xff\xff\xff\xffTStreamerBase\x00@\x00\x00d\x00\x03@\x00\x00Z\x00\x04@\x00\x00+\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x03TH1\x1a1-Dim histogram base class\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1c7@\xc4\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x08@\x00\x00v\xff\xff\xff\xffTStreamerBase\x00@\x00\x00`\x00\x03@\x00\x00V\x00\x04@\x00\x00'\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\tTArrayL64\x10Array of long64s\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\xe7\x07\x94\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x01\x00",
+            "TH1L",
+            0,
+        ),
+    )
+    writable = True
+
+    def _serialize(self, out, header, name, tobject_flags):
+        where = len(out)
+        self._bases[0]._serialize(out, True, name, tobject_flags)
+        self._bases[1]._serialize(out, False, name, tobject_flags)
+
+        if header:
+            num_bytes = sum(len(x) for x in out[where:])
+            version = 0
+            out.insert(where, uproot.serialization.numbytes_version(num_bytes, version))
+
+
+class Model_TH1L(uproot.model.DispatchByVersion):
+    """
+    A :doc:`uproot.model.DispatchByVersion` for ``TH1L``.
+    """
+
+    known_versions = {0: Model_TH1L_v0}
+
+
 class Model_TH1S_v3(uproot.behaviors.TH1.TH1, uproot.model.VersionedModel):
     """
     A :doc:`uproot.model.VersionedModel` for ``TH1S`` version 3.
@@ -2921,6 +3090,174 @@ class Model_TH2I(uproot.model.DispatchByVersion):
     """
 
     known_versions = {4: Model_TH2I_v4}
+
+
+class Model_TH2L_v0(uproot.behaviors.TH2.TH2, uproot.model.VersionedModel):
+    """
+    A :doc:`uproot.model.VersionedModel` for ``TH2L`` version 0.
+    """
+
+    def read_members(self, chunk, cursor, context, file):
+        if uproot._awkwardforth.get_forth_obj(context) is not None:
+            raise uproot.interpretation.objects.CannotBeForth()
+        if self.is_memberwise:
+            raise NotImplementedError(
+                f"""memberwise serialization of {type(self).__name__}
+in file {self.file.file_path}"""
+            )
+        self._bases.append(
+            file.class_named("TH2", 5).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+        self._bases.append(
+            file.class_named("TArrayL64", 1).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+
+    def read_member_n(self, chunk, cursor, context, file, member_index):
+        if member_index == 0:
+            self._bases.append(
+                file.class_named("TH2", 5).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+        if member_index == 1:
+            self._bases.append(
+                file.class_named("TArrayL64", 1).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+
+    @classmethod
+    def strided_interpretation(
+        cls, file, header=False, tobject_header=True, breadcrumbs=(), original=None
+    ):
+        if cls in breadcrumbs:
+            raise uproot.interpretation.objects.CannotBeStrided(
+                "classes that can contain members of the same type cannot be strided because the depth of instances is unbounded"
+            )
+        breadcrumbs = (*breadcrumbs, cls)
+        members = [(None, None)]
+        if header:
+            members.append(("@num_bytes", numpy.dtype(">u4")))
+            members.append(("@instance_version", numpy.dtype(">u2")))
+        members.extend(
+            file.class_named("TH2", 5)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        members.extend(
+            file.class_named("TArrayL64", 1)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        return uproot.interpretation.objects.AsStridedObjects(
+            cls, members, original=original
+        )
+
+    @classmethod
+    def awkward_form(cls, file, context):
+        from awkward.forms import RecordForm
+
+        if cls in context["breadcrumbs"]:
+            raise uproot.interpretation.objects.CannotBeAwkward(
+                "classes that can contain members of the same type cannot be Awkward Arrays because the depth of instances is unbounded"
+            )
+        context = context.copy()
+        context["breadcrumbs"] = context["breadcrumbs"] + (cls,)
+        contents = {}
+        if context["header"]:
+            contents["@num_bytes"] = uproot._util.awkward_form(
+                numpy.dtype("u4"), file, context
+            )
+            contents["@instance_version"] = uproot._util.awkward_form(
+                numpy.dtype("u2"), file, context
+            )
+        tmp_awkward_form = file.class_named("TH2", 5).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        tmp_awkward_form = file.class_named("TArrayL64", 1).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        return RecordForm(
+            list(contents.values()),
+            list(contents.keys()),
+            parameters={"__record__": "TH2L"},
+        )
+
+    base_names_versions = [("TH2", 5), ("TArrayL64", 1)]
+    member_names = []
+    class_flags = {}
+
+    class_rawstreamers = (
+        _rawstreamer_TCollection_v3,
+        _rawstreamer_TSeqCollection_v0,
+        _rawstreamer_TList_v5,
+        _rawstreamer_THashList_v0,
+        _rawstreamer_TAttAxis_v4,
+        _rawstreamer_TAxis_v10,
+        _rawstreamer_TAttMarker_v2,
+        _rawstreamer_TAttFill_v2,
+        _rawstreamer_TAttLine_v2,
+        _rawstreamer_TString_v2,
+        _rawstreamer_TObject_v1,
+        _rawstreamer_TNamed_v1,
+        _rawstreamer_TH1_v8,
+        _rawstreamer_TH2_v5,
+        (
+            None,
+            b"@\x00\x01Y\xff\xff\xff\xffTStreamerInfo\x00@\x00\x01C\x00\n@\x00\x00\x12\x00\x01\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x04TH2L\x00\x9d\xb4\x18R\x00\x00\x00\x00@\x00\x01\x1f\xff\xff\xff\xffTObjArray\x00@\x00\x01\r\x00\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00@\x00\x00z\xff\xff\xff\xffTStreamerBase\x00@\x00\x00d\x00\x03@\x00\x00Z\x00\x04@\x00\x00+\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x03TH2\x1a2-Dim histogram base class\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x824\x7f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x05@\x00\x00v\xff\xff\xff\xffTStreamerBase\x00@\x00\x00`\x00\x03@\x00\x00V\x00\x04@\x00\x00'\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\tTArrayL64\x10Array of long64s\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\xe7\x07\x94\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x01\x00",
+            "TH2L",
+            0,
+        ),
+    )
+    writable = True
+
+    def _serialize(self, out, header, name, tobject_flags):
+        where = len(out)
+        self._bases[0]._serialize(out, True, name, tobject_flags)
+        self._bases[1]._serialize(out, False, name, tobject_flags)
+
+        if header:
+            num_bytes = sum(len(x) for x in out[where:])
+            version = 0
+            out.insert(where, uproot.serialization.numbytes_version(num_bytes, version))
+
+
+class Model_TH2L(uproot.model.DispatchByVersion):
+    """
+    A :doc:`uproot.model.DispatchByVersion` for ``TH2L``.
+    """
+
+    known_versions = {0: Model_TH2L_v0}
 
 
 class Model_TH2S_v4(uproot.behaviors.TH2.TH2, uproot.model.VersionedModel):
@@ -3760,6 +4097,175 @@ class Model_TH3I(uproot.model.DispatchByVersion):
     """
 
     known_versions = {4: Model_TH3I_v4}
+
+
+class Model_TH3L_v0(uproot.behaviors.TH3.TH3, uproot.model.VersionedModel):
+    """
+    A :doc:`uproot.model.VersionedModel` for ``TH3L`` version 0.
+    """
+
+    def read_members(self, chunk, cursor, context, file):
+        if uproot._awkwardforth.get_forth_obj(context) is not None:
+            raise uproot.interpretation.objects.CannotBeForth()
+        if self.is_memberwise:
+            raise NotImplementedError(
+                f"""memberwise serialization of {type(self).__name__}
+in file {self.file.file_path}"""
+            )
+        self._bases.append(
+            file.class_named("TH3", 6).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+        self._bases.append(
+            file.class_named("TArrayL64", 1).read(
+                chunk,
+                cursor,
+                context,
+                file,
+                self._file,
+                self._parent,
+                concrete=self.concrete,
+            )
+        )
+
+    def read_member_n(self, chunk, cursor, context, file, member_index):
+        if member_index == 0:
+            self._bases.append(
+                file.class_named("TH3", 6).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+        if member_index == 1:
+            self._bases.append(
+                file.class_named("TArrayL64", 1).read(
+                    chunk,
+                    cursor,
+                    context,
+                    file,
+                    self._file,
+                    self._parent,
+                    concrete=self.concrete,
+                )
+            )
+
+    @classmethod
+    def strided_interpretation(
+        cls, file, header=False, tobject_header=True, breadcrumbs=(), original=None
+    ):
+        if cls in breadcrumbs:
+            raise uproot.interpretation.objects.CannotBeStrided(
+                "classes that can contain members of the same type cannot be strided because the depth of instances is unbounded"
+            )
+        breadcrumbs = (*breadcrumbs, cls)
+        members = [(None, None)]
+        if header:
+            members.append(("@num_bytes", numpy.dtype(">u4")))
+            members.append(("@instance_version", numpy.dtype(">u2")))
+        members.extend(
+            file.class_named("TH3", 6)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        members.extend(
+            file.class_named("TArrayL64", 1)
+            .strided_interpretation(file, header, tobject_header, breadcrumbs)
+            .members
+        )
+        return uproot.interpretation.objects.AsStridedObjects(
+            cls, members, original=original
+        )
+
+    @classmethod
+    def awkward_form(cls, file, context):
+        from awkward.forms import RecordForm
+
+        if cls in context["breadcrumbs"]:
+            raise uproot.interpretation.objects.CannotBeAwkward(
+                "classes that can contain members of the same type cannot be Awkward Arrays because the depth of instances is unbounded"
+            )
+        context = context.copy()
+        context["breadcrumbs"] = context["breadcrumbs"] + (cls,)
+        contents = {}
+        if context["header"]:
+            contents["@num_bytes"] = uproot._util.awkward_form(
+                numpy.dtype("u4"), file, context
+            )
+            contents["@instance_version"] = uproot._util.awkward_form(
+                numpy.dtype("u2"), file, context
+            )
+        tmp_awkward_form = file.class_named("TH3", 6).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        tmp_awkward_form = file.class_named("TArrayL64", 1).awkward_form(file, context)
+        contents.update(
+            zip(tmp_awkward_form.fields, tmp_awkward_form.contents, strict=True)
+        )
+        return RecordForm(
+            list(contents.values()),
+            list(contents.keys()),
+            parameters={"__record__": "TH3L"},
+        )
+
+    base_names_versions = [("TH3", 6), ("TArrayL64", 1)]
+    member_names = []
+    class_flags = {}
+
+    class_rawstreamers = (
+        _rawstreamer_TAtt3D_v1,
+        _rawstreamer_TCollection_v3,
+        _rawstreamer_TSeqCollection_v0,
+        _rawstreamer_TList_v5,
+        _rawstreamer_THashList_v0,
+        _rawstreamer_TAttAxis_v4,
+        _rawstreamer_TAxis_v10,
+        _rawstreamer_TAttMarker_v2,
+        _rawstreamer_TAttFill_v2,
+        _rawstreamer_TAttLine_v2,
+        _rawstreamer_TString_v2,
+        _rawstreamer_TObject_v1,
+        _rawstreamer_TNamed_v1,
+        _rawstreamer_TH1_v8,
+        _rawstreamer_TH3_v6,
+        (
+            None,
+            b"@\x00\x01Y\xff\xff\xff\xffTStreamerInfo\x00@\x00\x01C\x00\n@\x00\x00\x12\x00\x01\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x04TH3L\x00\xaa\xafy\x98\x00\x00\x00\x00@\x00\x01\x1f\xff\xff\xff\xffTObjArray\x00@\x00\x01\r\x00\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00@\x00\x00z\xff\xff\xff\xffTStreamerBase\x00@\x00\x00d\x00\x03@\x00\x00Z\x00\x04@\x00\x00+\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x03TH3\x1a3-Dim histogram base class\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00B\xd2D_\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x06@\x00\x00v\xff\xff\xff\xffTStreamerBase\x00@\x00\x00`\x00\x03@\x00\x00V\x00\x04@\x00\x00'\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\tTArrayL64\x10Array of long64s\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18\xe7\x07\x94\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04BASE\x00\x00\x00\x01\x00",
+            "TH3L",
+            0,
+        ),
+    )
+    writable = True
+
+    def _serialize(self, out, header, name, tobject_flags):
+        where = len(out)
+        self._bases[0]._serialize(out, True, name, tobject_flags)
+        self._bases[1]._serialize(out, False, name, tobject_flags)
+
+        if header:
+            num_bytes = sum(len(x) for x in out[where:])
+            version = 0
+            out.insert(where, uproot.serialization.numbytes_version(num_bytes, version))
+
+
+class Model_TH3L(uproot.model.DispatchByVersion):
+    """
+    A :doc:`uproot.model.DispatchByVersion` for ``TH3L``.
+    """
+
+    known_versions = {0: Model_TH3L_v0}
 
 
 class Model_TH3S_v4(uproot.behaviors.TH3.TH3, uproot.model.VersionedModel):
@@ -4670,16 +5176,19 @@ uproot.classes["TH1C"] = Model_TH1C
 uproot.classes["TH1D"] = Model_TH1D
 uproot.classes["TH1F"] = Model_TH1F
 uproot.classes["TH1I"] = Model_TH1I
+uproot.classes["TH1L"] = Model_TH1L
 uproot.classes["TH1S"] = Model_TH1S
 uproot.classes["TH2C"] = Model_TH2C
 uproot.classes["TH2D"] = Model_TH2D
 uproot.classes["TH2F"] = Model_TH2F
 uproot.classes["TH2I"] = Model_TH2I
+uproot.classes["TH2L"] = Model_TH2L
 uproot.classes["TH2S"] = Model_TH2S
 uproot.classes["TH3C"] = Model_TH3C
 uproot.classes["TH3D"] = Model_TH3D
 uproot.classes["TH3F"] = Model_TH3F
 uproot.classes["TH3I"] = Model_TH3I
+uproot.classes["TH3L"] = Model_TH3L
 uproot.classes["TH3S"] = Model_TH3S
 uproot.classes["TProfile"] = Model_TProfile
 uproot.classes["TProfile2D"] = Model_TProfile2D

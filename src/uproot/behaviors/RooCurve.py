@@ -6,6 +6,8 @@ This module defines the behaviors of ``RooCurve``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import numpy
 
 import uproot

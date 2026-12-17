@@ -18,6 +18,27 @@ types. Writing and reading are considered separate projects with different capab
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "datetime",
+    "difflib",
+    "itertools",
+    "numpy",
+    "pathlib",
+    "queue",
+    "struct",
+    "typing",
+    "uproot.deserialization",
+    "uproot.exceptions",
+    "uproot.model",
+    "uproot.models.TObjString",
+    "uproot.sink.file",
+    "uproot.writing._cascade",
+    "uproot.writing._cascadentuple",
+    "uproot.writing._cascadetree",
+    "uproot.writing.identify",
+}
+
 import datetime
 import difflib
 import itertools
@@ -120,6 +141,7 @@ def _create_or_recreate(file_path, mode, options):
     initial_directory_bytes = options.pop(
         "initial_directory_bytes", create.defaults["initial_directory_bytes"]
     )
+    uproot.writing._cascade._validate_initial_directory_bytes(initial_directory_bytes)
     initial_streamers_bytes = options.pop(
         "initial_streamers_bytes", create.defaults["initial_streamers_bytes"]
     )
@@ -172,6 +194,7 @@ def update(file_path: str | Path | IO, **options):
     initial_directory_bytes = options.pop(
         "initial_directory_bytes", create.defaults["initial_directory_bytes"]
     )
+    uproot.writing._cascade._validate_initial_directory_bytes(initial_directory_bytes)
     uuid_function = options.pop("uuid_function", create.defaults["uuid_function"])
     storage_options = _storage_options(options, "uproot.update")
 
@@ -239,6 +262,9 @@ class WritableFile(uproot.reading.CommonFileMethods):
     """
 
     def __init__(self, sink, cascading, initial_directory_bytes, uuid_function):
+        uproot.writing._cascade._validate_initial_directory_bytes(
+            initial_directory_bytes
+        )
         self._sink = sink
         self._cascading = cascading
         self._initial_directory_bytes = initial_directory_bytes
@@ -275,6 +301,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
     @initial_directory_bytes.setter
     def initial_directory_bytes(self, value):
+        uproot.writing._cascade._validate_initial_directory_bytes(value)
         self._initial_directory_bytes = value
 
     @property

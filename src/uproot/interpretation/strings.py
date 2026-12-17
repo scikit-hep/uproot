@@ -15,6 +15,8 @@ an array is being built from ``TBaskets``. Its final form is determined by the
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "numpy", "threading"}
+
 import struct
 import threading
 

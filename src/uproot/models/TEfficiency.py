@@ -12,6 +12,13 @@ hand-written model reads (and writes) that member directly, so that
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "uproot._awkwardforth",
+    "uproot.const",
+    "uproot.deserialization",
+    "uproot.serialization",
+}
+
 import struct
 
 import numpy

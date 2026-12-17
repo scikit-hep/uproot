@@ -11,6 +11,17 @@ See :doc:`uproot.writing._cascade` for a general overview of the cascading write
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "datetime",
+    "numpy",
+    "uproot.compression",
+    "uproot.models.RNTuple",
+    "uproot.reading",
+    "uproot.serialization",
+    "xxhash",
+}
+
 import datetime
 import struct
 

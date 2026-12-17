@@ -19,6 +19,8 @@ version.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"weakref"}
+
 import functools
 import re
 import sys
@@ -426,7 +428,7 @@ class Model:
 
     def __exit__(self, exception_type, exception_value, traceback):
         if isinstance(self._file, uproot.reading.ReadOnlyFile):
-            self._file.source.__exit__(exception_type, exception_value, traceback)
+            self._file.__exit__(exception_type, exception_value, traceback)
 
     @property
     def classname(self):

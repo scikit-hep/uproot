@@ -9,6 +9,8 @@ See :doc:`uproot.interpretation` and :doc:`uproot.model`.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "types", "uproot._awkwardforth"}
+
 import struct
 import types
 from collections.abc import KeysView, Mapping, Sequence, ValuesView

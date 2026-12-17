@@ -6,6 +6,8 @@ This module defines a versionless model for ``TClonesArray``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"uproot.models.TObjArray"}
+
 from collections.abc import Sequence
 
 import uproot.models.TObjArray

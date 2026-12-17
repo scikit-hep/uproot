@@ -10,6 +10,8 @@ the default language.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"ast", "warnings"}
+
 import ast
 import warnings
 

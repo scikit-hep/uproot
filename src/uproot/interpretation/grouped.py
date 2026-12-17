@@ -8,6 +8,8 @@ not contain data but has subbranches that do.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward"}
+
 import awkward
 
 import uproot

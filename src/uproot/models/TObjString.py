@@ -6,6 +6,8 @@ This module defines a versionless model for ``TObjString``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "uproot.serialization"}
+
 import awkward
 
 import uproot

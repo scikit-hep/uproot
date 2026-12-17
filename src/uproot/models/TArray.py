@@ -6,6 +6,8 @@ This module defines versionless models for ``TArray`` and its subclasses.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward"}
+
 import struct
 from collections.abc import Sequence
 

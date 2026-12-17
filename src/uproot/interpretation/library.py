@@ -24,6 +24,8 @@ Lazy arrays (:doc:`uproot.behaviors.TBranch.lazy`) can only use the
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "json", "numpy", "warnings"}
+
 import json
 import warnings
 

@@ -8,6 +8,7 @@ functions in :doc:`uproot.behaviors.TBranch`.
 from __future__ import annotations
 
 import uproot
+import uproot.behaviors.TBranch
 
 
 class TTree(uproot.behaviors.TBranch.HasBranches):
