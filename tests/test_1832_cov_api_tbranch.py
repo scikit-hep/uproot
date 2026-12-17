@@ -487,7 +487,8 @@ def minimal_ttree_metadata(request):
 
 def _fill(ROOT, tree, stop, start=0):
     value = array.array("i", [0])
-    tree.SetBranchAddress("x", value)
+    # TTree.SetBranchAddress fails for an int array with ROOT 6.42
+    tree.GetBranch("x").SetAddress(value)
     for i in range(start, stop):
         value[0] = i
         tree.Fill()

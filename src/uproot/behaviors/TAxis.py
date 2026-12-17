@@ -6,6 +6,8 @@ This module defines the behaviors of ``TAxis``, an axis of a histogram or profil
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy", "operator"}
+
 import operator
 
 import numpy

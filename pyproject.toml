@@ -130,6 +130,9 @@ exclude_also = [
 [tool.coverage.run]
 branch = true
 
+[tool.flake8-lazy.standalone]
+lazy-exclude-modules = ["uproot.streamers"]
+
 [tool.hatch.build.hooks.vcs]
 version-file = "src/uproot/version.py"
 

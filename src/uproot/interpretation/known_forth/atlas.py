@@ -6,6 +6,8 @@ This module defines ATLAS specific known forth code
 
 from __future__ import annotations
 
+__lazy_modules__ = {"re"}
+
 import re
 
 

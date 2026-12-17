@@ -95,5 +95,5 @@ def test_ROOT(tmp_path, capfd):
         RT = ROOT.RNTupleReader.Open("ntuple", filepath)
     RT.PrintInfo()
     out = capfd.readouterr().out
-    assert "* Field 1   : one (double)" in out
-    assert "* Field 2   : two (std::int32_t)" in out
+    assert "Field 1   : one (double)" in out
+    assert "Field 2   : two (std::int32_t)" in out

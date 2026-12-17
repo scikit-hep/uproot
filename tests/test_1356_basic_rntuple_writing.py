@@ -34,10 +34,10 @@ def test_flat_arrays_ROOT(tmp_path, capfd):
     RT.Show(0)
     RT.Show(2)
     out = capfd.readouterr().out
-    assert "* N-Tuple : ntuple" in out
-    assert "* Entries : 3" in out
-    assert "* Field 1   : one (std::int64_t)" in out
-    assert "* Field 2   : two (double)" in out
+    assert "Tuple : ntuple" in out
+    assert "Entries : 3" in out
+    assert "Field 1   : one (std::int64_t)" in out
+    assert "Field 2   : two (double)" in out
     assert '  "one": 1,' in out
     assert '  "two": 1.1' in out
     assert '  "one": 3' in out

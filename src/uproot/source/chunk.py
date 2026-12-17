@@ -12,6 +12,8 @@ Also defines abstract classes for :doc:`uproot.source.chunk.Resource` and
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numbers", "queue"}
+
 import dataclasses
 import numbers
 import queue

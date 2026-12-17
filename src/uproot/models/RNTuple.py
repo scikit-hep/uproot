@@ -6,6 +6,16 @@ This module defines a versionless model for ``ROOT::RNTuple``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "awkward",
+    "collections",
+    "itertools",
+    "numpy",
+    "re",
+    "uproot.source.cufile_interface",
+    "xxhash",
+}
+
 import dataclasses
 import re
 import struct

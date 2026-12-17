@@ -6,6 +6,8 @@ This module defines the behaviors of ``TGraphAsymmErrors``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import numpy
 
 # ['@fUniqueID', '@fBits', 'fName', 'fTitle', 'fLineColor', 'fLineStyle',

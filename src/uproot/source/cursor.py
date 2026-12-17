@@ -8,6 +8,8 @@ the lowest level of interpretation (numbers, strings, raw arrays, etc.).
 
 from __future__ import annotations
 
+__lazy_modules__ = {"datetime"}
+
 import datetime
 import struct
 import sys

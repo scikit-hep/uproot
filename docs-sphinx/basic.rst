@@ -1074,7 +1074,7 @@ Empty directories can be made with the :ref:`uproot.writing.writable.WritableDir
     * boost-histogram and hist histograms with ``Mean`` or ``WeightedMean`` storage, written as TProfile (1 dimension only), with some limitations:
 
       * ``Mean`` storage does not track the sum of squared weights, so use ``WeightedMean`` if you fill with weights.
-      * ``WeightedMean`` storage does not track the number of fills, so ``GetEntries()`` in ROOT is the sum of weights.
+      * ``WeightedMean`` storage does not track the number of fills, so ``GetEntries()`` in ROOT falls back to the effective number of entries ``(sum w)**2 / sum(w**2)`` unless ``metadata["fEntries"]`` is provided.
       * Neither keeps the filled x values, so ROOT's ``GetMean(1)`` and ``GetStdDev(1)`` use bin centers.
       * Neither keeps the sum of weighted values in bins whose weights sum to zero (possible with negative weights), which are written as zero.
       * Profiles converted from ROOT with ``to_boost`` or ``to_hist`` keep ROOT's statistics in their ``metadata`` for as long as their bins are unchanged. Statistics in ``metadata`` without the ``"bins_fingerprint"`` that ``to_boost`` and ``to_hist`` add (set by hand, or by older versions of Uproot) are written as they are, even if the bins have changed.

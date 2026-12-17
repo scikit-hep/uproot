@@ -73,3 +73,24 @@ def test_ttree_virtual_arrays_nonsense_kwargs_combinations():
         match = "cannot be used with 'virtual=False'"
         with pytest.raises(ValueError, match=match):
             tree.arrays(virtual=False, access_log=[])
+
+
+def test_ttree_virtual_arrays_strided_objects():
+    # TRef is read with AsStridedObjects, which leaves out its "@" members
+    path = skhep_testdata.data_path("uproot-delphes-pr442.root")
+    with uproot.open(path) as file:
+        tree = file["Delphes"]
+        key = "Track.Particle"
+        eager = tree.arrays(filter_name=key)
+        virtual = tree.arrays(filter_name=key, virtual=True)
+        assert ak.fields(virtual[key]) == ["ref"]
+        assert ak.materialize(virtual).layout.is_equal_to(eager.layout)
+
+
+def test_ttree_dask_strided_objects():
+    pytest.importorskip("dask_awkward")
+    path = skhep_testdata.data_path("uproot-delphes-pr442.root")
+    key = "Track.Particle"
+    eager = uproot.open(path)["Delphes"].arrays(filter_name=key)
+    lazy = uproot.dask({path: "Delphes"}, filter_name=key)
+    assert ak.array_equal(lazy.compute(), eager)

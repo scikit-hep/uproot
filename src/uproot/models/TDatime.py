@@ -6,6 +6,8 @@ This module defines versioned models for ``TDatime``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "numpy"}
+
 import struct
 
 import awkward

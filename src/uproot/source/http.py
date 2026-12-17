@@ -16,6 +16,16 @@ Despite the name, both sources support secure HTTPS (selected by URL scheme).
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "base64",
+    "http.client",
+    "queue",
+    "socket",
+    "threading",
+    "uproot.source.futures",
+    "urllib.parse",
+}
+
 import base64
 import http.client
 import queue
@@ -85,6 +95,83 @@ def basic_auth_headers(parsed_url):
     return ret
 
 
+max_redirects = 10
+
+
+def _origin(parsed_url: urllib.parse.ParseResult) -> tuple:
+    default_port = {"http": 80, "https": 443}.get(parsed_url.scheme)
+    return (parsed_url.scheme, parsed_url.hostname, parsed_url.port or default_port)
+
+
+def follow_redirects(
+    connection,
+    response: http.client.HTTPResponse,
+    parsed_url: urllib.parse.ParseResult,
+    method: str,
+    headers: dict,
+    timeout: float | None,
+    file_path: str,
+):
+    """
+    Args:
+        connection (``http.client.HTTPConnection``): The connection that
+            ``response`` came from.
+        response (``http.client.HTTPResponse``): The response to a request for
+            ``parsed_url``.
+        parsed_url (``urllib.parse.ParseResult``): The URL that was requested.
+        method (str): The HTTP method to repeat at each new location.
+        headers (dict): The headers that were sent with the request.
+        timeout (None or float): An optional timeout in seconds.
+        file_path (str): The original URL, for error messages.
+
+    Follows up to ``max_redirects`` redirects and returns the connection and
+    response of the first request that is not redirected. A relative
+    ``Location`` is resolved against the URL that was redirected. The
+    ``Authorization`` header is not sent to a different origin (scheme, host
+    and port); a username and password in the ``Location`` are sent to it.
+    """
+    num_redirects = 0
+    while 300 <= response.status < 400:
+        response.close()
+        connection.close()
+
+        location = response.getheader("location")
+        if location is None:
+            raise http.client.HTTPException(
+                f"""remote server responded with status {response.status} (redirect) without a 'location'
+for URL {file_path}"""
+            )
+        if num_redirects == max_redirects:
+            raise http.client.HTTPException(
+                f"""remote server redirected more than {max_redirects} times
+for URL {file_path}"""
+            )
+        num_redirects += 1
+
+        redirect_url = urlparse(urllib.parse.urljoin(parsed_url.geturl(), location))
+        try:
+            same_origin = _origin(redirect_url) == _origin(parsed_url)
+        except ValueError as err:  # a port that is not a number in 0-65535
+            raise http.client.HTTPException(
+                f"""remote server redirected to an invalid location {location!r}: {err}
+for URL {file_path}"""
+            ) from err
+        if not same_origin:
+            headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+        headers = {**headers, **basic_auth_headers(redirect_url)}
+        parsed_url = redirect_url
+
+        connection = make_connection(parsed_url, timeout)
+        try:
+            connection.request(method, full_path(parsed_url), headers=headers)
+            response = connection.getresponse()
+        except BaseException:
+            connection.close()
+            raise
+
+    return connection, response
+
+
 def get_num_bytes(file_path: str, parsed_url: urllib.parse.ParseResult, timeout) -> int:
     """
     Args:
@@ -98,24 +185,9 @@ def get_num_bytes(file_path: str, parsed_url: urllib.parse.ParseResult, timeout)
     auth_headers = basic_auth_headers(parsed_url)
     connection.request("HEAD", full_path(parsed_url), headers=auth_headers)
     response = connection.getresponse()
-
-    while 300 <= response.status < 400:
-        response.close()
-        connection.close()
-        for k, x in response.getheaders():
-            if k.lower() == "location":
-                redirect_url = urlparse(x)
-                connection = make_connection(redirect_url, timeout)
-                connection.request(
-                    "HEAD", full_path(redirect_url), headers=auth_headers
-                )
-                response = connection.getresponse()
-                break
-        else:
-            raise http.client.HTTPException(
-                f"""remote server responded with status {response.status} (redirect) without a 'location'
-for URL {file_path}"""
-            )
+    connection, response = follow_redirects(
+        connection, response, parsed_url, "HEAD", auth_headers, timeout, file_path
+    )
 
     if response.status == 404:
         response.close()
@@ -200,32 +272,20 @@ class HTTPResource(uproot.source.chunk.Resource):
         Returns a Python buffer of data between ``start`` and ``stop``.
         """
         response = connection.getresponse()
+        connection, response = follow_redirects(
+            connection,
+            response,
+            self._parsed_url,
+            "GET",
+            dict({"Range": f"bytes={start}-{stop - 1}"}, **self.auth_headers),
+            self._timeout,
+            self._file_path,
+        )
 
         if response.status == 404:
             response.close()
             connection.close()
             raise uproot._util._file_not_found(self.file_path, "HTTP(S) returned 404")
-
-        if 300 <= response.status < 400:
-            response.close()
-            connection.close()
-            for k, x in response.getheaders():
-                if k.lower() == "location":
-                    redirect_url = urlparse(x)
-                    redirect = make_connection(redirect_url, self._timeout)
-                    redirect.request(
-                        "GET",
-                        full_path(redirect_url),
-                        headers=dict(
-                            {"Range": f"bytes={start}-{stop - 1}"}, **self.auth_headers
-                        ),
-                    )
-                    return self.get(redirect, start, stop)
-
-            raise http.client.HTTPException(
-                f"""remote server responded with status {response.status} (redirect) without a 'location'
-for URL {self._file_path}"""
-            )
 
         if response.status != 206:
             response.close()
@@ -335,29 +395,15 @@ for URL {self._file_path}"""
             response = None
             try:
                 response = connection.getresponse()
-
-                if 300 <= response.status < 400:
-                    connection.close()
-
-                    for k, x in response.getheaders():
-                        if k.lower() == "location":
-                            redirect_url = urlparse(x)
-                            connection = make_connection(redirect_url, source.timeout)
-                            connection.request(
-                                "GET",
-                                full_path(redirect_url),
-                                headers={
-                                    **range_header,
-                                    **source.auth_headers,
-                                },
-                            )
-                            task(resource)
-                            return
-
-                    raise http.client.HTTPException(
-                        f"""remote server responded with status {response.status} (redirect) without a 'location'
-for URL {source.file_path}"""
-                    )
+                connection, response = follow_redirects(
+                    connection,
+                    response,
+                    source.parsed_url,
+                    "GET",
+                    dict(**range_header, **source.auth_headers),
+                    source.timeout,
+                    source.file_path,
+                )
 
                 multipart_supported = resource.is_multipart_supported(ranges, response)
 

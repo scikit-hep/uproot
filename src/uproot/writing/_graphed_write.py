@@ -22,6 +22,14 @@ them.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "fsspec.core",
+    "fsspec.implementations.local",
+    "functools",
+    "inspect",
+    "uproot.writing._dask_write",
+}
+
 import functools
 import inspect
 import os

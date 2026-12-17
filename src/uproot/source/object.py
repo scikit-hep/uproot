@@ -10,6 +10,8 @@ has exactly one worker (we can't assume that the object is thread-safe).
 
 from __future__ import annotations
 
+__lazy_modules__ = {"uproot.source.futures"}
+
 import uproot
 import uproot.source.chunk
 import uproot.source.futures

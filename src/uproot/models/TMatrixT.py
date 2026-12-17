@@ -6,6 +6,8 @@ This module defines versioned models for ``TMatrixT``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"awkward", "uproot._util"}
+
 import struct
 
 import awkward

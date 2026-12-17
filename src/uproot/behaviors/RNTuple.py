@@ -13,6 +13,15 @@ objects themselves.
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "functools",
+    "numpy",
+    "uproot.behaviors.TBranch",
+    "uproot.interpretation.grouped",
+    "uproot.source.chunk",
+    "warnings",
+}
+
 import sys
 import warnings
 from collections.abc import Mapping

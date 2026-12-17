@@ -6,6 +6,8 @@ This module versioned model of ``TTime``.
 
 from __future__ import annotations
 
+__lazy_modules__ = {"numpy"}
+
 import struct
 
 import numpy
