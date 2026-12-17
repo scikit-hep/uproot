@@ -622,19 +622,14 @@ def _iter_all_keys(file_obj):
 
 def _mark_directory_deleted(directory):
     directory._deleted = True
-    for key in directory._cascading.data._keys:
-        if key.classname.string in ("TDirectory", "TDirectoryFile"):
-            sub = directory._subdirs.pop(key.seek_location, None)
-            if sub is not None:
-                _mark_directory_deleted(sub)
-        else:
-            for handles in (directory._file._trees, directory._file._ntuples):
-                handle = handles.pop(key.seek_location, None)
-                if handle is not None:
-                    handle._deleted = True
-    for sub in list(directory._subdirs.values()):
+    for sub in directory._subdirs.values():
         _mark_directory_deleted(sub)
     directory._subdirs.clear()
+    for key in directory._cascading.data._keys:
+        for handles in (directory._file._trees, directory._file._ntuples):
+            handle = handles.pop(key.seek_location, None)
+            if handle is not None:
+                handle._deleted = True
 
 
 def _collect_tree_basket_ranges(tree):
@@ -2179,7 +2174,6 @@ in file {self.file_path} in directory {self.path}"""
         directory._file._new_tree(tree)
 
         seen = set()
-        self._check_not_deleted()
         streamers = []
         for model in (
             uproot.models.TLeaf.Model_TLeafB_v1,

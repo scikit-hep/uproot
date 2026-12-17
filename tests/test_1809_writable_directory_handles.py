@@ -110,3 +110,24 @@ def test_delete_directory_cycle_keeps_same_name_tree_live(tmp_path):
     with uproot.open(filename) as f:
         assert f.keys() == ["d;2"]
         assert f["d"]["x"].array(library="np").tolist() == [0, 1, 2, 3]
+
+
+def test_delete_directory_after_reopen_invalidates_loaded_handles(tmp_path):
+    filename = os.path.join(tmp_path, "reopened_deleted_dir.root")
+    x = np.arange(3, dtype=np.int32)
+
+    with uproot.recreate(filename) as f:
+        sub = f.mkdir("d/sub")
+        sub.mktree("t", {"x": np.int32})
+        f.mkdir("d2/sub2")["h"] = (np.array([1.0]), np.array([0.0, 1.0]))
+
+    with uproot.update(filename) as f:
+        t = f["d/sub/t"]
+        del f["d"]
+        with pytest.raises(ValueError, match="deleted"):
+            t.extend({"x": x})
+
+        d2 = f["d2"]
+        del f["d2"]
+        with pytest.raises(ValueError, match="deleted"):
+            d2.keys()
