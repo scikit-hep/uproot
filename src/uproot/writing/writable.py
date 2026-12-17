@@ -273,7 +273,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
         self._trees = {}
         self._ntuples = {}
-        self._root_directory = None
+        self._root_subdirs = {}
         self._tree_basket_seeks_cache = None
 
     def __repr__(self):
@@ -430,11 +430,11 @@ class WritableFile(uproot.reading.CommonFileMethods):
         """
         The root (first) directory in the file as a :doc:`uproot.writing.writable.WritableDirectory`.
         """
-        if self._root_directory is None:
-            self._root_directory = WritableDirectory(
-                (), self, self._cascading.rootdirectory
-            )
-        return self._root_directory
+        # The file must not hold the directory itself: they would form a reference
+        # cycle, and an unclosed file would stay open until garbage collection.
+        root = WritableDirectory((), self, self._cascading.rootdirectory)
+        root._subdirs = self._root_subdirs
+        return root
 
     def update_streamers(self, streamers):
         """

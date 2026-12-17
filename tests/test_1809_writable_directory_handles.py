@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import os
+import weakref
 
 import numpy as np
 import pytest
@@ -17,7 +19,6 @@ def test_canonical_directory_handles_do_not_resurrect_deleted_keys(tmp_path):
     with uproot.recreate(filename) as f:
         d = f.mkdir("d")
         d["h"] = hist
-        assert f.file.root_directory is f
         d2 = f.file.root_directory["d"]
         assert d2 is d
         del d2["h"]
@@ -131,3 +132,18 @@ def test_delete_directory_after_reopen_invalidates_loaded_handles(tmp_path):
         del f["d2"]
         with pytest.raises(ValueError, match="deleted"):
             d2.keys()
+
+
+def test_unclosed_file_is_released_without_garbage_collection(tmp_path):
+    filename = os.path.join(tmp_path, "unclosed.root")
+
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        f = uproot.recreate(filename)
+        file_ref = weakref.ref(f.file)
+        del f
+        assert file_ref() is None
+    finally:
+        if gc_was_enabled:
+            gc.enable()
