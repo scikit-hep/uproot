@@ -140,7 +140,8 @@ def dask(
             (e.g. LZMA compression) and can lead to nested parallelism, leaving it as None is recommended
             for most cases. These options are particularly useful in very high thread-count scenarios,
             such as when using Python 3.13 free-threading.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         interpretation_executor (None or Executor with a ``submit`` method): The
             executor that is used to interpret uncompressed ``TBasket`` data as
             arrays; if None, a :doc:`uproot.source.futures.TrivialExecutor`
@@ -149,7 +150,8 @@ def dask(
             ''AsObjects'') and can lead to nested parallelism, leaving it as None is recommended
             for most cases. These options are particularly useful in very high thread-count scenarios,
             such as when using Python 3.13 free-threading.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         options: See below.
 
     Returns dask equivalents of the backends supported by uproot. If ``library='np'``,

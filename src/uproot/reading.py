@@ -67,12 +67,14 @@ def open(
         decompression_executor (None or Executor with a ``submit`` method): The
             executor that is used to decompress ``TBaskets``; if None, a
             :doc:`uproot.source.futures.TrivialExecutor` is created.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         interpretation_executor (None or Executor with a ``submit`` method): The
             executor that is used to interpret uncompressed ``TBasket`` data as
             arrays; if None, a :doc:`uproot.source.futures.TrivialExecutor`
             is created.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         options: See below.
 
     Opens a ROOT file, possibly through a remote protocol.
@@ -526,12 +528,14 @@ class ReadOnlyFile(CommonFileMethods):
         decompression_executor (None or Executor with a ``submit`` method): The
             executor that is used to decompress ``TBaskets``; if None, a
             :doc:`uproot.source.futures.TrivialExecutor` is created.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         interpretation_executor (None or Executor with a ``submit`` method): The
             executor that is used to interpret uncompressed ``TBasket`` data as
             arrays; if None, a :doc:`uproot.source.futures.TrivialExecutor`
             is created.
-            Executors attached to a file are ``shutdown`` when the file is closed.
+            Uproot never shuts down executors passed to it; the caller owns
+            their lifecycle.
         options: See below.
 
     Handle to an open ROOT file, the way to access data in ``TDirectories``
@@ -699,12 +703,6 @@ in file {file_path}""")
         source = getattr(self, "_source", None)
         if hasattr(source, "close"):
             source.close()
-        decompression_executor = getattr(self, "_decompression_executor", None)
-        if hasattr(decompression_executor, "shutdown"):
-            decompression_executor.shutdown()
-        interpretation_executor = getattr(self, "_interpretation_executor", None)
-        if hasattr(interpretation_executor, "shutdown"):
-            interpretation_executor.shutdown()
 
     def __del__(self):
         self.close()
@@ -731,7 +729,7 @@ in file {file_path}""")
         return self
 
     def __exit__(self, exception_type, exception_value, traceback):
-        self.close()
+        self._source.__exit__(exception_type, exception_value, traceback)
 
     @property
     def source(self):
@@ -1078,7 +1076,8 @@ in file {self._file_path}"""
 
         This executor is used to decompress ``TBasket`` data.
 
-        Executors attached to a file are ``shutdown`` when the file is closed.
+        Uproot never shuts down executors attached to a file; the caller owns
+        their lifecycle.
         """
         return self._decompression_executor
 
@@ -1099,7 +1098,8 @@ in file {self._file_path}"""
 
         This executor is used to interpret arrays from uncompressed ``TBasket`` data.
 
-        Executors attached to a file are ``shutdown`` when the file is closed.
+        Uproot never shuts down executors attached to a file; the caller owns
+        their lifecycle.
         """
         return self._interpretation_executor
 
@@ -1547,7 +1547,7 @@ class ReadOnlyDirectory(Mapping):
         return self
 
     def __exit__(self, exception_type, exception_value, traceback):
-        self._file.source.__exit__(exception_type, exception_value, traceback)
+        self._file.__exit__(exception_type, exception_value, traceback)
 
     @property
     def created_on(self):
