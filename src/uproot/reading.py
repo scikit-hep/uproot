@@ -1958,10 +1958,40 @@ class ReadOnlyDirectory(Mapping):
     def __iter__(self):
         return self.iterkeys()
 
+    def _is_key_with_slash(self, where):
+        """
+        True if ``where`` is the name of a key in this directory that has a slash
+        (``/``) in it, which ROOT can write with ``obj.Write("a/b")``. If ``where``
+        has a cycle number (``;N``), the key must also have that cycle. Such a
+        name is looked up as it is, not as a path.
+        """
+        if "/" not in where:
+            return False
+        cycle = None
+        if ";" in where:
+            at = where.rindex(";")
+            try:
+                cycle = int(where[at + 1 :])
+            except ValueError:
+                pass
+            else:
+                where = where[:at]
+        indices = self._keys_lookup.get(where)
+        if not indices:
+            return False
+        if cycle is None:
+            return True
+        return any(self._keys[index].fCycle == cycle for index in indices)
+
     def descent_into_path(self, where):
         items = re.split("[:/]", where)
         step = last = self
+        start = 0
         for item in items[:-1]:
+            if isinstance(step, ReadOnlyDirectory) and step._is_key_with_slash(
+                where[start:]
+            ):
+                return step, where[start:]
             if item != "":
                 if isinstance(step, ReadOnlyDirectory):
                     last = step
@@ -1973,6 +2003,7 @@ class ReadOnlyDirectory(Mapping):
                         keys=[key.fName for key in last._keys],
                         file_path=self._file.file_path,
                     )
+            start += len(item) + 1
         return step, items[-1]
 
     def title_of(self, where, recursive=True):
@@ -2078,7 +2109,7 @@ class ReadOnlyDirectory(Mapping):
         """
         where = uproot._util.ensure_str(where)
 
-        if "/" in where:
+        if "/" in where and not self._is_key_with_slash(where):
             step, last_item = self.descent_into_path(where)
             return step.key(last_item)
 
@@ -2120,6 +2151,10 @@ class ReadOnlyDirectory(Mapping):
             step = last = self
 
             for i, item in enumerate(items):
+                if isinstance(step, ReadOnlyDirectory):
+                    rest = "/".join(items[i:])
+                    if step._is_key_with_slash(rest):
+                        return step.key(rest).get()
                 if item != "":
                     if isinstance(step, ReadOnlyDirectory):
                         if ":" in item and item not in step:
