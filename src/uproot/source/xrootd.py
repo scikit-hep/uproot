@@ -241,17 +241,33 @@ class XRootDResource(uproot.source.chunk.Resource):
         """
 
         def callback(status, response, hosts):
-            if status.error:
-                try:
+            try:
+                if status.error:
                     self._xrd_error(status)
-                except Exception as err:
+                else:
+                    chunks = () if response is None else response.chunks
+                    for chunk in chunks:
+                        start, stop = chunk.offset, chunk.offset + chunk.length
+                        if (start, stop) not in futures or len(
+                            chunk.buffer
+                        ) != chunk.length:
+                            raise OSError(
+                                f"malformed XRootD vector response for {self._file_path}"
+                            )
+                        results[start, stop] = chunk.buffer
+                    # XRootD may send successful continuation replies before the final one.
+                    su_continue = getattr(status, "suContinue", None)
+                    if su_continue is not None and status.code == su_continue:
+                        return
+                    if results.keys() != futures.keys():
+                        raise OSError(
+                            f"incomplete XRootD vector response for {self._file_path}"
+                        )
                     for future in futures.values():
-                        future._set_excinfo(err)
-            else:
-                for chunk in response.chunks:
-                    start, stop = chunk.offset, chunk.offset + chunk.length
-                    results[start, stop] = chunk.buffer
-                    futures[start, stop]._run(None)
+                        future._run(None)
+            except Exception as err:
+                for future in futures.values():
+                    future._set_excinfo(err)
 
         return callback
 
@@ -285,21 +301,29 @@ class XRootDSource(uproot.source.chunk.Source):
 
     def _open(self):
         self._resource = XRootDResource(self._file_path, self._timeout)
+        self._executor = None
+        try:
+            # this ThreadPool does not need a resource, it's only used to submit
+            # futures that wait for chunks that have been split to merge them.
+            if self._use_threads:
+                self._executor = uproot.source.futures.ResourceThreadPoolExecutor(
+                    [trivial_resource() for _ in range(self._num_workers)]
+                )
+            else:
+                self._executor = uproot.source.futures.ResourceTrivialExecutor(
+                    trivial_resource()
+                )
 
-        # this ThreadPool does not need a resource, it's only used to submit
-        # futures that wait for chunks that have been split to merge them.
-        if self._use_threads:
-            self._executor = uproot.source.futures.ResourceThreadPoolExecutor(
-                [trivial_resource() for _ in range(self._num_workers)]
+            self._max_num_elements, self._max_element_size = get_server_config(
+                self._resource.file
             )
-        else:
-            self._executor = uproot.source.futures.ResourceTrivialExecutor(
-                trivial_resource()
-            )
-
-        self._max_num_elements, self._max_element_size = get_server_config(
-            self._resource.file
-        )
+        except Exception:
+            try:
+                if self._executor is not None:
+                    self._executor.shutdown()
+            finally:
+                self._resource.__exit__(None, None, None)
+            raise
         if self._desired_max_num_elements is not None:
             self._max_num_elements = min(
                 self._max_num_elements, self._desired_max_num_elements
