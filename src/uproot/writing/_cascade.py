@@ -1342,7 +1342,7 @@ class DirectoryData(CascadeLeaf):
             sink.write(self._location, tmp)
             self._file_dirty = False
 
-        else:
+        elif self._dirty_keys:
             num = uproot.reading._directory_format_num_keys.pack(len(self._keys))
             sink.write(self._location, num)
 
@@ -1614,7 +1614,22 @@ class Directory(CascadeNode):
         uncompressed_bytes,
         replaces=None,
         big=None,
+        flush=True,
     ):
+        """
+        Allocates space for a key and its payload ``raw_data``, writes both, and
+        adds the key to this directory's list of keys.
+
+        With ``flush=True``, the directory (and everything it depends on: its
+        ancestors, the FreeSegments and the FileHeader) is written, the file length
+        is updated and the sink is flushed, so the file is valid afterward.
+
+        With ``flush=False``, only the key and the payload are written; the caller
+        is responsible for calling :ref:`uproot.writing._cascade.write_postponed`
+        (or this directory's ``write``) and updating the file length before the
+        file is used. Until then, the directory state on disk is stale, so nothing
+        may read directory state from the sink.
+        """
         cycle = self._data.next_cycle(name) if replaces is None else replaces.cycle
 
         classname_asbytes = classname.encode(errors="surrogateescape")
@@ -1670,6 +1685,11 @@ class Directory(CascadeNode):
             big=big,
         )
 
+        # The payload is written before the directory state changes, so that a
+        # failed write can't leave a key without its data.
+        key.write(sink)
+        sink.write(location + key.num_bytes, raw_data)
+
         if replaces is None:
             next_key = key.copy_to(self._data.next_location)
             if self._data.num_bytes + next_key.num_bytes > self._data.allocation:
@@ -1700,13 +1720,28 @@ class Directory(CascadeNode):
 
         self._header.modified_on = datetime.datetime.now()
 
-        key.write(sink)
-        sink.write(location + key.num_bytes, raw_data)
-        self.write(sink)
-        sink.set_file_length(self._freesegments.fileheader.end)
-        sink.flush()
+        if flush:
+            self.write(sink)
+            sink.set_file_length(self._freesegments.fileheader.end)
+            sink.flush()
 
         return key
+
+    def reserve(self, num_bytes):
+        """
+        Grows the allocation of this directory's list of keys, if necessary, so
+        that ``num_bytes`` more bytes of keys fit without moving it.
+
+        The list is moved at most once, rather than every time it outgrows its
+        allocation while keys are added one by one. It grows by at least the same
+        factor as in :ref:`uproot.writing._cascade.Directory.add_object`, so that
+        reserving a few keys at a time doesn't move it every time.
+        """
+        required = self._data.num_bytes + num_bytes
+        if required > self._data.allocation:
+            self._reallocate_data(
+                max(required, math.ceil(1.5 * (self._data.allocation + 8)))
+            )
 
     def add_directory(self, sink, name, initial_directory_bytes, uuid, flush=True):
         _validate_initial_directory_bytes(initial_directory_bytes)
@@ -1761,7 +1796,13 @@ class Directory(CascadeNode):
             + subdirectory_header.allocation
             + subdirectory_datakey.num_bytes  # including this Key, too
         )
-        subdirectory_data = DirectoryData(None, might_be_slightly_more, [])
+        # known now, rather than when the subdirectory is first written, so that
+        # keys can be added to it with flush=False before that
+        subdirectory_data = DirectoryData(
+            subdirectory_datakey.location + subdirectory_datakey.allocation,
+            might_be_slightly_more,
+            [],
+        )
 
         subdirectory = SubDirectory(
             subdirectory_key,
@@ -1906,7 +1947,13 @@ class RootDirectory(Directory):
     def begin_num_bytes(self):
         return self._key.allocation + self._name.allocation + self._title.allocation
 
-    def write(self, sink):
+    def write(self, sink, cascade=True):
+        """
+        Writes this directory. With ``cascade=True``, the FreeSegments and the
+        FileHeader are written first; with ``cascade=False``, only this
+        directory's own records are written (see
+        :ref:`uproot.writing._cascade.write_postponed`).
+        """
         self._key.uncompressed_bytes = (
             self._name.allocation + self._title.allocation + self._header.allocation
         )
@@ -1922,7 +1969,12 @@ class RootDirectory(Directory):
         self._datakey.compressed_bytes = self._datakey.uncompressed_bytes
         self._data.location = self._datakey.location + self._datakey.allocation
         self._freesegments.fileheader.begin_num_bytes = self.begin_num_bytes
-        super().write(sink)
+        if cascade:
+            super().write(sink)
+        else:
+            for dependency in self._dependencies:
+                if dependency is not self._freesegments:
+                    dependency.write(sink)
 
 
 class SubDirectory(Directory):
@@ -1973,7 +2025,13 @@ class SubDirectory(Directory):
     def location(self):
         return self._key.location
 
-    def write(self, sink):
+    def write(self, sink, cascade=True):
+        """
+        Writes this directory. With ``cascade=True``, the FreeSegments, the
+        FileHeader and every ancestor directory are written too; with
+        ``cascade=False``, only this directory's own records are written (see
+        :ref:`uproot.writing._cascade.write_postponed`).
+        """
         self._key.uncompressed_bytes = self._header.allocation
         self._key.compressed_bytes = self._key.uncompressed_bytes
         self._header.location = self._key.location + self._key.allocation
@@ -1984,7 +2042,82 @@ class SubDirectory(Directory):
         self._datakey.uncompressed_bytes = self._data.allocation
         self._datakey.compressed_bytes = self._datakey.uncompressed_bytes
         self._data.location = self._datakey.location + self._datakey.allocation
-        super().write(sink)
+        if cascade:
+            super().write(sink)
+        else:
+            for dependency in self._dependencies:
+                if (
+                    dependency is not self._freesegments
+                    and dependency is not self._parent
+                ):
+                    dependency.write(sink)
+
+
+def write_postponed(sink, directories, tlist_of_streamers, streamers=()):
+    """
+    Args:
+        sink (:doc:`uproot.sink.file.FileSink`): The file to write to.
+        directories (iterable of :doc:`uproot.writing._cascade.Directory`): The
+            directories whose writes were postponed, such as those that received
+            objects with ``add_object(..., flush=False)`` or were created with
+            ``add_directory(..., flush=False)``.
+        tlist_of_streamers (:doc:`uproot.writing._cascade.TListOfStreamers`): The
+            file's TStreamerInfo, which also writes the FreeSegments and the
+            FileHeader.
+        streamers (iterable of :doc:`uproot.streamers.Model_TStreamerInfo` or :doc:`uproot.writing._cascade.RawStreamerInfo`): New
+            streamers to add to the file.
+
+    Writes each directory once, deepest first, then their ancestors once, then the
+    TStreamerInfo, the FreeSegments and the FileHeader once. (Writing a
+    :doc:`uproot.writing._cascade.SubDirectory` with its default cascade would
+    rewrite every ancestor, the FreeSegments and the FileHeader for each
+    directory.)
+
+    The file length is not updated and the sink is not flushed.
+    """
+    depths = {}
+    for directory in directories:
+        node = directory
+        chain = []
+        while isinstance(node, SubDirectory):
+            chain.append(node)
+            node = node.parent
+        chain.append(node)
+        for depth, node in enumerate(reversed(chain)):
+            depths.setdefault(id(node), (depth, node))
+
+    for _, node in sorted(depths.values(), key=lambda x: -x[0]):
+        node.write(sink, cascade=False)
+
+    tlist_of_streamers.update_streamers(sink, streamers, flush=False)
+    tlist_of_streamers.write(sink)
+
+
+# An allowance for the classname and title in a key whose object hasn't been
+# converted yet, used to estimate how much a directory's list of keys will grow.
+_unknown_classname_and_title_bytes = 32
+
+
+def _key_num_bytes_upper_bound(name, classname=None, title=None):
+    """
+    An upper bound on the number of bytes that a key named ``name`` takes in a
+    directory's list of keys. If ``classname`` or ``title`` is unknown (None),
+    a constant allowance is used for both, so the result is an estimate.
+    """
+    out = (
+        uproot.reading._key_format_big.size
+        + 5
+        + len(name.encode(errors="surrogateescape"))
+    )
+    if classname is None or title is None:
+        return out + _unknown_classname_and_title_bytes
+    return (
+        out
+        + 5
+        + len(classname.encode(errors="surrogateescape"))
+        + 5
+        + len(title.encode(errors="surrogateescape"))
+    )
 
 
 class FileHeader(CascadeLeaf):
