@@ -1106,7 +1106,7 @@ class HasBranches(Mapping):
         See also :ref:`uproot.behaviors.TBranch.HasBranches.arrays` to iterate over
         the array in contiguous ranges of entries.
         """
-        from uproot._dask import FormMappingWithVirtualArrays
+        from uproot._dask import FormMappingWithVirtualArrays, _normalize_grouped_keys
 
         entry_start, entry_stop = _regularize_entries_start_stop(
             self.num_entries, entry_start, entry_stop
@@ -1125,37 +1125,7 @@ class HasBranches(Mapping):
             ignore_duplicates=ignore_duplicates,
         )
 
-        # Normalise AsGrouped branches in keys according to which of their children
-        # also appear in keys (same case logic as _regularize_expressions):
-        # - Case 1 (Parent matched, no leaves matched):    include parent grouped
-        # - Case 2 (Parent not matched, some leaves matched):   skip parent, keep matched leaves individual
-        # - Case 3 (Parent matched, all leaves matched):   skip parent, keep leaves individual
-        # - Case 4 (Parent matched, some leaves matched):  include parent grouped, suppress matched leaves
-        keys_set = set(keys)
-        parent_keys_to_remove = set()
-        child_keys_to_suppress = set()
-        for k in keys:
-            if not isinstance(
-                self[k].interpretation,
-                uproot.interpretation.grouped.AsGrouped,
-            ):
-                continue
-            if full_paths:
-                all_child_keys = [
-                    f"{k}/{ck}" for ck in self[k].keys(recursive=True, full_paths=True)
-                ]
-            else:
-                all_child_keys = self[k].keys(recursive=True, full_paths=False)
-            matched_children = [c for c in all_child_keys if c in keys_set]
-            if len(all_child_keys) > 0 and len(matched_children) == len(all_child_keys):
-                parent_keys_to_remove.add(k)
-            elif matched_children:
-                child_keys_to_suppress.update(matched_children)
-        keys = [
-            k
-            for k in keys
-            if k not in parent_keys_to_remove and k not in child_keys_to_suppress
-        ]
+        keys = _normalize_grouped_keys(self, keys, full_paths)
 
         # we're dealing with a single branch here:
         if isinstance(self, TBranch) and len(keys) == 0:

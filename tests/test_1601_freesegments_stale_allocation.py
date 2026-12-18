@@ -616,7 +616,8 @@ full_data = [
 def test_freesegments_consistent_after_repeated_updates(tmp_path):
     filename = os.path.join(tmp_path, "histograms.root")
 
-    uproot.recreate(filename)
+    with uproot.recreate(filename):
+        pass
 
     # Error occurs at histogram 35
     for i, data in enumerate(full_data):
