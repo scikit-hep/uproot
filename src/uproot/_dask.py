@@ -1876,6 +1876,18 @@ def _drop_partly_common_fields(common_keys, keys_per_file):
     return [key for key in common_keys if key not in partly_common]
 
 
+def _has_unknown_interpretation(interp):
+    """Return True if *interp* or any interpretation nested in an AsGrouped is unknown."""
+    if isinstance(interp, uproot.interpretation.identify.UnknownInterpretation):
+        return True
+    if isinstance(interp, uproot.interpretation.grouped.AsGrouped):
+        return any(
+            _has_unknown_interpretation(subinterp)
+            for subinterp in interp.subbranches.values()
+        )
+    return False
+
+
 def _normalize_grouped_keys(ttree, common_keys, full_paths):
     """Normalise AsGrouped branches in common_keys according to which of their children also
     appear in common_keys:
@@ -1884,6 +1896,8 @@ def _normalize_grouped_keys(ttree, common_keys, full_paths):
     - Case 2 (Parent not matched, some leaves matched):   skip parent, keep matched leaves individual
     - Case 3 (Parent matched, all leaves matched):   skip parent, keep leaves individual
     - Case 4 (Parent matched, some leaves matched):  include parent grouped, suppress matched leaves
+    - Case 4b (Parent matched, some leaves matched, parent has UnknownInterpretation):
+      skip parent, keep matched leaves individual
     """
     if isinstance(ttree, HasFields):
         return common_keys
@@ -1903,7 +1917,10 @@ def _normalize_grouped_keys(ttree, common_keys, full_paths):
         else:
             all_child_keys = ttree[k].keys(recursive=True, full_paths=False)
         matched_children = [c for c in all_child_keys if c in common_keys_set]
-        if len(all_child_keys) > 0 and len(matched_children) == len(all_child_keys):
+        if matched_children and _has_unknown_interpretation(ttree[k].interpretation):
+            # Case 4b: some children cannot be read: drop parent, keep the matched children
+            parent_keys_to_remove.add(k)
+        elif len(all_child_keys) > 0 and len(matched_children) == len(all_child_keys):
             # Case 3: drop parent, keep individual children
             parent_keys_to_remove.add(k)
         elif matched_children:
