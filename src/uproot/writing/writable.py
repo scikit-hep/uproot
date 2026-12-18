@@ -280,6 +280,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
         self._ntuples = {}
         self._root_subdirs = {}
         self._tree_basket_seeks_cache = None
+        self._rntuple_blob_seeks_cache = None
 
     def __repr__(self):
         return f"<WritableFile {self.file_path!r} at 0x{id(self):012x}>"
@@ -493,6 +494,7 @@ class WritableFile(uproot.reading.CommonFileMethods):
 
     def _new_ntuple(self, ntuple):
         self._ntuples[ntuple._cascading.key.seek_location] = ntuple
+        self._invalidate_rntuple_blob_seeks_cache()
 
     def _has_tree(self, loc):
         return loc in self._trees
@@ -515,35 +517,63 @@ class WritableFile(uproot.reading.CommonFileMethods):
     def _invalidate_tree_basket_seeks_cache(self):
         self._tree_basket_seeks_cache = None
 
-    def _get_surviving_tree_basket_seeks(
-        self, streamers, exclude_dir_path, exclude_key
+    def _invalidate_rntuple_blob_seeks_cache(self):
+        self._rntuple_blob_seeks_cache = None
+
+    @staticmethod
+    def _key_cache_id(dir_path, key):
+        return (dir_path, key.name.string, key.cycle, key.seek_location)
+
+    def _get_surviving_seeks(
+        self,
+        cache_attr,
+        match_key,
+        collect_seeks,
+        exclude_dir_path,
+        exclude_key,
+        minimal_ttree_metadata=False,
     ):
-        if self._tree_basket_seeks_cache is None:
+        cache = getattr(self, cache_attr)
+        if cache is None:
             cache = {}
             for d, other_key in _iter_all_keys(self):
-                if _is_ttree_classname(other_key.classname.string, streamers):
-                    cache_id = (
-                        d.path,
-                        other_key.name.string,
-                        other_key.cycle,
-                        other_key.seek_location,
+                if match_key(other_key):
+                    cache_id = self._key_cache_id(d.path, other_key)
+                    obj = self._read_key(
+                        other_key, d, minimal_ttree_metadata=minimal_ttree_metadata
                     )
-                    stree = self._read_key(other_key, d, minimal_ttree_metadata=True)
-                    ranges = _collect_tree_basket_ranges(stree)
-                    cache[cache_id] = {s for s, _ in ranges}
-            self._tree_basket_seeks_cache = cache
+                    cache[cache_id] = collect_seeks(obj)
+            setattr(self, cache_attr, cache)
 
-        exclude_id = (
-            exclude_dir_path,
-            exclude_key.name.string,
-            exclude_key.cycle,
-            exclude_key.seek_location,
-        )
+        exclude_id = self._key_cache_id(exclude_dir_path, exclude_key)
         surviving = set()
-        for cid, seeks in self._tree_basket_seeks_cache.items():
+        for cid, seeks in cache.items():
             if cid != exclude_id:
                 surviving.update(seeks)
         return surviving
+
+    def _get_surviving_tree_basket_seeks(
+        self, streamers, exclude_dir_path, exclude_key
+    ):
+        return self._get_surviving_seeks(
+            "_tree_basket_seeks_cache",
+            lambda other_key: _is_ttree_classname(
+                other_key.classname.string, streamers
+            ),
+            lambda stree: {s for s, _ in _collect_tree_basket_ranges(stree)},
+            exclude_dir_path,
+            exclude_key,
+            minimal_ttree_metadata=True,
+        )
+
+    def _get_surviving_rntuple_blob_seeks(self, exclude_dir_path, exclude_key):
+        return self._get_surviving_seeks(
+            "_rntuple_blob_seeks_cache",
+            lambda other_key: _is_rntuple_classname(other_key.classname.string),
+            lambda ntuple: {s for s, _ in _collect_rntuple_blob_ranges(ntuple)},
+            exclude_dir_path,
+            exclude_key,
+        )
 
     def _read_key(self, key, parent=None, minimal_ttree_metadata=False):
         """
@@ -700,6 +730,87 @@ def _validate_basket_key(sink, seek, nbytes):
         return classname == b"TBasket"
     except Exception:
         return False
+
+
+def _valid_basket_range(sink, seek, nbytes):
+    return (seek, seek + nbytes) if _validate_basket_key(sink, seek, nbytes) else None
+
+
+def _is_rntuple_classname(classname):
+    return classname == "ROOT::RNTuple"
+
+
+_SUPPORTED_RNTUPLE_LOCATOR_TYPES = (
+    uproot.const.RNTupleLocatorType.STANDARD,
+    uproot.const.RNTupleLocatorType.LARGE,
+)
+
+
+def _append_rntuple_locator(ranges, loc):
+    if (
+        loc.type in _SUPPORTED_RNTUPLE_LOCATOR_TYPES
+        and loc.offset > 0
+        and loc.num_bytes > 0
+    ):
+        seek = int(loc.offset)
+        ranges.append((seek, seek + int(loc.num_bytes)))
+
+
+def _collect_rntuple_blob_ranges(ntuple):
+    ranges = []
+    for seek_name, nbytes_name in (
+        ("fSeekHeader", "fNBytesHeader"),
+        ("fSeekFooter", "fNBytesFooter"),
+    ):
+        seek = int(ntuple.member(seek_name))
+        nbytes = int(ntuple.member(nbytes_name))
+        if seek > 0 and nbytes > 0:
+            ranges.append((seek, seek + nbytes))
+
+    for record in ntuple.footer.cluster_group_records:
+        _append_rntuple_locator(ranges, record.page_list_link.locator)
+
+    for ple in ntuple.page_list_envelopes:
+        for cluster_cols in ple.pagelinklist:
+            for col_pages in cluster_cols:
+                for page in col_pages.pages:
+                    _append_rntuple_locator(ranges, page.locator)
+
+    return list(dict.fromkeys(ranges))
+
+
+_RBLOB_SUFFIX = b"\x05RBlob\x00\x00"
+
+
+def _resolve_rblob_key_range(sink, seek, nbytes):
+    for fmt, is_big in (
+        (uproot.reading._key_format_big, True),
+        (uproot.reading._key_format_small, False),
+    ):
+        header_size = fmt.size
+        keylen = header_size + len(_RBLOB_SUFFIX)
+        key_seek = seek - keylen
+        if key_seek <= 0:
+            continue
+        try:
+            raw_key = sink.read(key_seek, keylen, insist=False)
+        except Exception:
+            return None
+        if len(raw_key) < keylen:
+            return None
+        fNbytes, fVersion, _, _, fKeylen, _, fSeekKey, _ = fmt.unpack(
+            raw_key[:header_size]
+        )
+        if (
+            fNbytes == keylen + nbytes
+            and fVersion > 0
+            and (fVersion > 1000) == is_big
+            and fKeylen == keylen
+            and fSeekKey == key_seek
+            and raw_key[header_size:] == _RBLOB_SUFFIX
+        ):
+            return (key_seek, key_seek + fNbytes)
+    return None
 
 
 class WritableDirectory(MutableMapping):
@@ -1855,11 +1966,16 @@ class WritableDirectory(MutableMapping):
         )
         ranges_to_free = []
         streamers = self._file._cascading.tlist_of_streamers
-        if not _is_ttree_classname(key.classname.string, streamers):
+        is_ttree = _is_ttree_classname(key.classname.string, streamers)
+        is_rntuple = _is_rntuple_classname(key.classname.string)
+        if not (is_ttree or is_rntuple):
             ranges_to_free.append(key_range)
         else:
+            cache_attr = (
+                "_tree_basket_seeks_cache" if is_ttree else "_rntuple_blob_seeks_cache"
+            )
             try:
-                # Another key may point at this same TTree record; only free the
+                # Another key may point at this same record; only free the
                 # record if no other key does. If the scan fails, free nothing.
                 if not any(
                     other_key.seek_location == key.seek_location
@@ -1871,27 +1987,35 @@ class WritableDirectory(MutableMapping):
                     for d, other_key in _iter_all_keys(self._file)
                 ):
                     ranges_to_free.append(key_range)
-                tree_obj = self._file._read_key(key, self)
-                basket_ranges = _collect_tree_basket_ranges(tree_obj)
-                if basket_ranges:
-                    surviving_seeks = self._file._get_surviving_tree_basket_seeks(
-                        streamers, self._path, key
-                    )
-                    for b_start, b_stop in basket_ranges:
-                        if b_start not in surviving_seeks and _validate_basket_key(
-                            self._file.sink, b_start, b_stop - b_start
-                        ):
-                            ranges_to_free.append((b_start, b_stop))
-                if self._file._tree_basket_seeks_cache is not None:
-                    del_id = (
-                        self._path,
-                        key.name.string,
-                        key.cycle,
-                        key.seek_location,
-                    )
-                    self._file._tree_basket_seeks_cache.pop(del_id, None)
+                obj = self._file._read_key(key, self)
+                candidates = (
+                    _collect_tree_basket_ranges(obj)
+                    if is_ttree
+                    else _collect_rntuple_blob_ranges(obj)
+                )
+                if candidates:
+                    if is_ttree:
+                        surviving_seeks = self._file._get_surviving_tree_basket_seeks(
+                            streamers, self._path, key
+                        )
+                        resolve_range = _valid_basket_range
+                    else:
+                        surviving_seeks = self._file._get_surviving_rntuple_blob_seeks(
+                            self._path, key
+                        )
+                        resolve_range = _resolve_rblob_key_range
+                    for b_start, b_stop in candidates:
+                        if b_start not in surviving_seeks:
+                            free_range = resolve_range(
+                                self._file.sink, b_start, b_stop - b_start
+                            )
+                            if free_range is not None:
+                                ranges_to_free.append(free_range)
+                cache = getattr(self._file, cache_attr)
+                if cache is not None:
+                    cache.pop(self._file._key_cache_id(self._path, key), None)
             except Exception:
-                self._file._invalidate_tree_basket_seeks_cache()
+                setattr(self._file, cache_attr, None)
 
         if key.classname.string in ("TDirectory", "TDirectoryFile"):
             sub = self._subdirs.pop(key.seek_location, None)
@@ -2472,6 +2596,7 @@ in file {source.file_path} in directory {source.path}"""
             uproot.writing.identify.add_to_directory(v, name, directory, streamers)
         self._file._cascading.streamers.update_streamers(self._file.sink, streamers)
         self._file._invalidate_tree_basket_seeks_cache()
+        self._file._invalidate_rntuple_blob_seeks_cache()
 
 
 def _parse_name_cycle(where):
@@ -3808,6 +3933,7 @@ class WritableNTuple:
                 self._reload_cascading()
 
         self._cascading.extend(self._file, self._file.sink, data)
+        self._file._invalidate_rntuple_blob_seeks_cache()
 
     def add_fields(self, new_fields):
         """
@@ -4115,6 +4241,7 @@ class WritableNTuple:
         )
         full_akform_reload, _ = existing_reload.to_akform()
         self._cascading._header._akform = full_akform_reload
+        self._file._invalidate_rntuple_blob_seeks_cache()
 
 
 def _is_type_specification(obj):
