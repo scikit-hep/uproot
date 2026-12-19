@@ -80,7 +80,23 @@ class FileSink:
 
             truncate = mode == "recreate"
         else:
-            fs, path = fsspec.core.url_to_fs(urlpath_or_file_like, **storage_options)
+            if isinstance(urlpath_or_file_like, bytes):
+                raise TypeError(
+                    "file path must be a string or os.PathLike object, not bytes"
+                )
+            is_path_like = isinstance(urlpath_or_file_like, os.PathLike)
+            urlpath_or_file_like = uproot._util.regularize_path(urlpath_or_file_like)
+            # PathLike inputs identify local files unless they use an existing
+            # remote URL form, even if the name looks like a protocol chain.
+            if (
+                is_path_like and not uproot._util.is_remote_url(urlpath_or_file_like)
+            ) or uproot._util.is_local_path(urlpath_or_file_like):
+                fs = fsspec.filesystem("file", **storage_options)
+                path = fsspec.core.strip_protocol(urlpath_or_file_like)
+            else:
+                fs, path = fsspec.core.url_to_fs(
+                    urlpath_or_file_like, **storage_options
+                )
             truncate = False
             if mode == "create":
                 if not self._create_file(fs, path):
