@@ -7,6 +7,10 @@ assignees: ''
 
 ---
 
+<!--
+Want to fix this yourself? If this issue gets the `good first issue` or `help wanted` label, please do not open a pull request until a maintainer has assigned the issue to you. Comment with your diagnosis of the root cause and your planned approach first. Pull requests from non-assigned authors on these issues are closed automatically. See https://github.com/scikit-hep/uproot/blob/main/CONTRIBUTING.md#before-opening-a-pull-request
+-->
+
 Thank you for submitting an issue! (I know that it takes time and effort to do so.)
 
 Note that we'll be closing the issue as soon as a solution is proposed. This is not meant to be unfriendly; it's for our own bookkeeping. If you think the first answer/solution is unsatisfactory, please do continue the thread and we'll reopen it or otherwise address it.
