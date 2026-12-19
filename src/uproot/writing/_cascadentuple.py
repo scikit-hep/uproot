@@ -1441,6 +1441,17 @@ def _reorder_fields_to_match_form(layout, form):
     return layout
 
 
+def _to_native_byteorder(array):
+    """
+    Returns `array` in the machine's byte order if it is a NumPy array in another
+    one (including in the fields of a structured array), since Awkward Array only
+    accepts native byte order. Anything else is returned as it is.
+    """
+    if isinstance(array, numpy.ndarray) and not array.dtype.isnative:
+        return array.astype(array.dtype.newbyteorder("="))
+    return array
+
+
 def _regularize_input_type_to_awkward(obj):
     import awkward
 
@@ -1455,14 +1466,16 @@ def _regularize_input_type_to_awkward(obj):
             for k in obj.keys():
                 if obj[k].dtype == object:
                     obj[k] = awkward.from_iter(obj[k])
+                else:
+                    obj[k] = _to_native_byteorder(obj[k])
             obj = awkward.Array(obj)
 
     elif isinstance(obj, numpy.ndarray) and obj.dtype.fields is not None:
-        obj = awkward.Array(obj)
+        obj = awkward.Array(_to_native_byteorder(obj))
 
     elif isinstance(obj, dict):
         # Sort dictionary keys to avoid issues
-        obj = {k: obj[k] for k in sorted(obj.keys())}
+        obj = {k: _to_native_byteorder(obj[k]) for k in sorted(obj.keys())}
         obj = awkward.Array(obj)
 
     elif isinstance(obj, awkward.contents.Content):
