@@ -647,6 +647,7 @@ class FreeSegments(CascadeNode):
         self._key = key
         self._data = data
         self._fileheader = fileheader
+        self._root_directory_data = None
 
     def __repr__(self):
         return f"{type(self).__name__}({self._key}, {self._data}, {self._fileheader})"
@@ -815,6 +816,19 @@ class FreeSegments(CascadeNode):
         self._fileheader.end = self._data.end
         super().write(sink)
 
+        # ROOT marks the start of every free gap with its size as a negative
+        # 4-byte integer, so that TFile::Map and TFile::Recover can step over it.
+        # ROOT runs TFile::Recover on any file whose top directory has no keys,
+        # and Recover registers the bytes after a marked gap as free, so gaps
+        # stay unmarked in that case.
+        if not self._root_directory_data._keys:
+            return
+        for start, stop in self._data.slices:
+            if stop - start >= _free_gap_marker.size:
+                sink.write(start, _free_gap_marker.pack(-min(stop - start, 2000000000)))
+
+
+_free_gap_marker = struct.Struct(">i")
 
 _tlistheader_format = struct.Struct(">IHHIIBI")
 
@@ -1859,6 +1873,7 @@ class RootDirectory(Directory):
 
     def __init__(self, key, name, title, header, datakey, data, freesegments):
         super().__init__(freesegments, datakey, data, key, name, title, header)
+        freesegments._root_directory_data = data
         self._key = key
         self._name = name
         self._title = title
