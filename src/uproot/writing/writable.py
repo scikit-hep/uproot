@@ -1584,6 +1584,7 @@ class WritableDirectory(MutableMapping):
         casc._resize_factor = 10.0
         casc._counter_name = lambda counted: "n" + counted
         casc._field_name = None
+        casc._top_level_record_keys = None
         casc._num_baskets = fWriteBasket
         casc._num_entries = fEntries
         casc._metadata = metadata
