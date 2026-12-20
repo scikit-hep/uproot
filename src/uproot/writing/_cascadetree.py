@@ -116,50 +116,49 @@ class Tree:
         else:
             branch_types_items = branch_types
 
-        if len(branch_types) == 0:
+        self._top_level_record_keys = None
+        parsed_branches = []
+        for branch_name, branch_type in branch_types_items:
+            branch_dict, branch_dtype, branch_datashape = self._parse_branch_type(
+                branch_type
+            )
+            if (
+                branch_name == ""
+                and branch_dict is None
+                and branch_dtype is None
+                and type(branch_datashape).__name__ == "RecordType"
+            ):
+                # Expand a top-level Awkward record array into separate branches
+                # so its fields may be jagged, strings, or nested records just
+                # like a dict passed to mktree.
+                contents = branch_datashape.contents
+                keys = branch_datashape.fields
+                if keys is None:
+                    keys = [str(x) for x in range(len(contents))]
+                self._top_level_record_keys = list(keys)
+                for key, content in zip(keys, contents, strict=True):
+                    subname = self._field_name("", key)
+                    parsed_branches.append(
+                        (subname, content, *self._parse_branch_type(content))
+                    )
+                continue
+            parsed_branches.append(
+                (branch_name, branch_type, branch_dict, branch_dtype, branch_datashape)
+            )
+
+        if len(parsed_branches) == 0:
             raise ValueError("TTree must have at least one branch")
 
         self._branch_data = []
         self._branch_lookup = {}
         record_fields = set()
-        for branch_name, branch_type in branch_types_items:
-            branch_dict = None
-            branch_dtype = None
-            branch_datashape = None
-
-            if isinstance(branch_type, Mapping) and all(
-                isinstance(x, str) for x in branch_type
-            ):
-                branch_dict = branch_type
-
-            else:
-                try:
-                    if uproot._util.from_module(branch_type, "awkward"):
-                        raise TypeError
-                    if isinstance(branch_type, str) and branch_type.strip() == "bytes":
-                        raise TypeError
-                    branch_dtype = numpy.dtype(branch_type)
-
-                except (TypeError, ValueError, SyntaxError) as err:
-                    if isinstance(
-                        branch_type,
-                        (awkward.types.Type, awkward.types.ArrayType),
-                    ):
-                        branch_datashape = branch_type
-                    else:
-                        try:
-                            branch_datashape = awkward.types.from_datashape(
-                                branch_type, highlevel=False
-                            )
-                        except Exception:
-                            raise TypeError(
-                                f"not a NumPy dtype or an Awkward datashape: {branch_type!r}"
-                            ) from err
-                    if isinstance(branch_datashape, awkward.types.ArrayType):
-                        branch_datashape = branch_datashape.content
-
-                    branch_dtype = self._branch_ak_to_np(branch_datashape)
-
+        for (
+            branch_name,
+            branch_type,
+            branch_dict,
+            branch_dtype,
+            branch_datashape,
+        ) in parsed_branches:
             if branch_dict is not None:
                 self._check_not_counter(branch_name)
                 self._check_new_branch(branch_name)
@@ -348,6 +347,49 @@ class Tree:
             "fEstimate": 1000000,
         }
         self._key = None
+
+    def _parse_branch_type(self, branch_type):
+        if isinstance(branch_type, Mapping) and all(
+            isinstance(x, str) for x in branch_type
+        ):
+            return branch_type, None, None
+
+        try:
+            if uproot._util.from_module(branch_type, "awkward"):
+                raise TypeError
+            if isinstance(branch_type, str) and branch_type.strip() == "bytes":
+                raise TypeError
+            return None, numpy.dtype(branch_type), None
+        except (TypeError, ValueError, SyntaxError) as err:
+            if isinstance(
+                branch_type,
+                (awkward.types.Type, awkward.types.ArrayType),
+            ):
+                branch_datashape = branch_type
+            else:
+                try:
+                    branch_datashape = awkward.types.from_datashape(
+                        branch_type, highlevel=False
+                    )
+                except Exception:
+                    raise TypeError(
+                        f"not a NumPy dtype or an Awkward datashape: {branch_type!r}"
+                    ) from err
+            if isinstance(branch_datashape, awkward.types.ArrayType):
+                branch_datashape = branch_datashape.content
+
+            return None, self._branch_ak_to_np(branch_datashape), branch_datashape
+
+    def _record_array_to_dict(self, array):
+        map_name = (
+            (lambda k: k)
+            if self._top_level_record_keys is None
+            else (lambda k: self._field_name("", k))
+        )
+        return {
+            map_name(k): v
+            for k, v in zip(awkward.fields(array), awkward.unzip(array), strict=True)
+        }
 
     def _check_new_branch(self, name):
         if name in self._branch_lookup:
@@ -562,10 +604,24 @@ class Tree:
                         awkward.num(data, axis=1), dtype=">u4"
                     )
                 }
+                for k, v in zip(awkward.fields(data), awkward.unzip(data), strict=True):
+                    provided[k] = v
             else:
-                provided = {}
-            for k, v in zip(awkward.fields(data), awkward.unzip(data), strict=True):
-                provided[k] = v
+                data = self._record_array_to_dict(data)
+
+        if (
+            isinstance(data, Mapping)
+            and self._top_level_record_keys is not None
+            and "" in data
+            and isinstance(data[""], awkward.Array)
+            and type(data[""].type.content).__name__ == "RecordType"
+            and set(awkward.fields(data[""])) == set(self._top_level_record_keys)
+        ):
+            unpacked = self._record_array_to_dict(data[""])
+            for k, v in data.items():
+                if k != "":
+                    unpacked[k] = v
+            data = unpacked
 
         if isinstance(data, numpy.ndarray) and data.dtype.fields is not None:
             provided = recarray_to_dict(data)
