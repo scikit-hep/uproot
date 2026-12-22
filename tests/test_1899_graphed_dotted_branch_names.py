@@ -12,8 +12,8 @@ graphed = pytest.importorskip("graphed")
 def test_dotted_branch_name(tmp_path):
     path = tmp_path / "dotted.root"
     with uproot.recreate(path) as file:
-        file["events"] = {"P3.Px": np.arange(5.0), "y": np.arange(5)}
-
+        file.mktree("events", {"P3.Px": "float64", "y": "int64"})
+        file["events"].extend({"P3.Px": np.arange(5.0), "y": np.arange(5)})
     events = uproot.graphed(f"{path}:events")
     selected = events["P3.Px"]
 
