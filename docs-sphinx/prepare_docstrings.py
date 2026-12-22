@@ -213,7 +213,7 @@ def handle_class(classname, cls):
         else:
             return "#. ``" + fullname + "``"
 
-    fullfilename = importlib.import_module(cls.__module__).__file__
+    fullfilename = importlib.import_module(cls.__module__).__file__.replace(os.sep, "/")
     shortfilename = fullfilename[fullfilename.rindex("uproot/") :]
     link = "`{} <https://github.com/scikit-hep/uproot/blob/{}/src/{}>`__".format(
         cls.__module__, latest_commit, shortfilename
@@ -281,7 +281,7 @@ def handle_function(functionname, cls):
         title = functionname
         upfront = False
 
-    fullfilename = importlib.import_module(cls.__module__).__file__
+    fullfilename = importlib.import_module(cls.__module__).__file__.replace(os.sep, "/")
     shortfilename = fullfilename[fullfilename.rindex("uproot/") :]
     link = "`{} <https://github.com/scikit-hep/uproot/blob/{}/src/{}>`__".format(
         cls.__module__, latest_commit, shortfilename
