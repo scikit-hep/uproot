@@ -368,18 +368,32 @@ class _Same:
 def _mapped_buffer_keys(form, path, data, buffer_key):
     """The mapped form's buffer keys for one projected ``path``: every structure crossed on the
     way down to it, plus the endpoint's own — recursively when its ``data`` is read, and the list
-    offsets alone when only its shape is."""
+    offsets alone when only its shape is.
+
+    ``path`` joins field names with ``"."``, which a name may itself contain (a split
+    ``TBranch`` such as ``"P3.Px"``), so it is matched against the form's fields rather than
+    split; every match is kept, so an ambiguous path reads a superset of what is needed.
+    """
     keys = set()
-    fields = path.split(".") if path != "<root>" else []
-    while fields:
-        if form.is_record:
-            form = form.content(fields.pop(0))
+
+    def walk(form, rest):
+        if rest is None:
+            keys.update(
+                form.expected_from_buffers(buffer_key=buffer_key, recursive=data)
+            )
+        elif form.is_record:
+            for field in form.fields:
+                if rest == field:
+                    walk(form.content(field), None)
+                elif rest.startswith(field + "."):
+                    walk(form.content(field), rest[len(field) + 1 :])
         else:  # a list/option wrapper between records: its structure shapes everything below
             keys.update(
                 form.expected_from_buffers(buffer_key=buffer_key, recursive=False)
             )
-            form = form.content
-    keys.update(form.expected_from_buffers(buffer_key=buffer_key, recursive=data))
+            walk(form.content, rest)
+
+    walk(form, None if path == "<root>" else path)
     return keys
 
 
