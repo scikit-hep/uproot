@@ -157,7 +157,7 @@ def _ast_as_branch_expression(node, keys, aliases, functions, getter):
 
     elif isinstance(node, ast.Name):
         if node.id in keys or node.id in aliases:
-            return ast.parse(f"get({node.id!r})").body[0].value
+            return ast.parse(f"{getter}({node.id!r})").body[0].value
         elif node.id in functions:
             return ast.parse(f"function[{node.id!r}]").body[0].value
         else:
@@ -174,7 +174,7 @@ def _ast_as_branch_expression(node, keys, aliases, functions, getter):
             new_node.col_offset = getattr(node, "col_offset", 0)
             return new_node
         elif name in keys or name in aliases:
-            return ast.parse(f"get({name!r})").body[0].value
+            return ast.parse(f"{getter}({name!r})").body[0].value
         else:
             # implicitly means functions and getter can't have dots in their names
             raise KeyError(name)
