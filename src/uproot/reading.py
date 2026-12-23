@@ -2021,6 +2021,8 @@ class ReadOnlyDirectory(Mapping):
         """
         if (recursive and "/" in where) or ":" in where:
             step, last_item = self.descent_into_path(where)
+            if isinstance(step, ReadOnlyDirectory):
+                return step.key(last_item).title()
             return step[last_item].title
         else:
             return self.key(where).title()
@@ -2043,6 +2045,8 @@ class ReadOnlyDirectory(Mapping):
 
         if (recursive and "/" in where) or ":" in where:
             step, last_item = self.descent_into_path(where)
+            if isinstance(step, ReadOnlyDirectory):
+                return step.key(last_item).classname(encoded=encoded, version=version)
             return step[last_item].classname
         else:
             return self.key(where).classname(encoded=encoded, version=version)
