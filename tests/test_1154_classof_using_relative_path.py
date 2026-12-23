@@ -33,3 +33,18 @@ def test_descend_into_nested_directories_classname_of():
     with uproot.open(skhep_testdata.data_path("uproot-nesteddirs.root")) as g:
         assert g.classname_of("one/two/tree") == "TTree"
         assert g.classname_of("one/two/tree/Int64") == "TBranch"
+
+
+def test_nested_key_metadata(tmp_path):
+    path = tmp_path / "metadata.root"
+    with uproot.recreate(path) as writable:
+        writable["dir/label"] = "beam data"
+
+    with uproot.open(path) as root:
+        directory = root["dir"]
+        requests = root.file.source.num_requests
+        assert root.title_of("dir/label") == directory.title_of("label")
+        assert root.classname_of("dir/label", encoded=True, version=1) == (
+            directory.classname_of("label", encoded=True, version=1)
+        )
+        assert root.file.source.num_requests == requests
