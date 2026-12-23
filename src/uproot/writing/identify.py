@@ -46,7 +46,9 @@ import uproot.writing._cascadentuple
 import uproot.writing.writable
 
 
-def add_to_directory(obj, name, directory, streamers):
+def add_to_directory(
+    obj, name, directory, streamers, *, flush=True, streamer_pairs=None
+):
     """
     Args:
         obj: Object to attempt to recognize as something that can be written to a
@@ -57,6 +59,13 @@ def add_to_directory(obj, name, directory, streamers):
         streamers (list of :doc:`uproot.streamers.Model_TStreamerInfo`, :doc:`uproot.writable._cascade.RawStreamerInfo`, or constructor arguments for the latter): Collects
             streamers to add to the output file so that all objects in it can be read
             in any version of ROOT.
+        flush (bool): If True, the directory, the FreeSegments and the file header
+            are written after the object, and the file is flushed. If False, the
+            caller must write them (see :ref:`uproot.writing.writable.WritableDirectory.update`).
+            RNTuples are always written in full.
+        streamer_pairs (None or set of (str, int)): If a set, the (name, version)
+            pairs of the streamers already in ``streamers``; streamers with these
+            pairs are not added again, and new pairs are added to the set.
 
     This function performs two tasks: it attempts to recognize ``obj`` as a writable
     object and, if successful, writes it to a ``directory``.
@@ -79,6 +88,15 @@ def add_to_directory(obj, name, directory, streamers):
         writable = to_writable(obj)
 
         for rawstreamer in writable.class_rawstreamers:
+            if streamer_pairs is not None:
+                if isinstance(rawstreamer, tuple):
+                    pair = (rawstreamer[2], rawstreamer[3])
+                else:
+                    pair = (rawstreamer.name, rawstreamer.class_version)
+                if pair in streamer_pairs:
+                    continue
+                streamer_pairs.add(pair)
+
             if isinstance(rawstreamer, tuple):
                 streamers.append(uproot.writing._cascade.RawStreamerInfo(*rawstreamer))
             else:
@@ -103,6 +121,7 @@ def add_to_directory(obj, name, directory, streamers):
             title,
             compressed_data,
             len(uncompressed_data),
+            flush=flush,
         )
 
 

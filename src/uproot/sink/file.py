@@ -192,15 +192,15 @@ class FileSink:
     def _ensure(self):
         """
         Opens the file if it is not already open.
-        Sets the file's position to the beginning.
+
+        Does not move the file's position: every read and write seeks to its own
+        location, and an unneeded seek would flush the file object's write buffer.
         """
         if self._closed:
             raise OSError(f"file sink is closed{self.in_path}")
 
         if not self._file:
             self._file = self._open_file.open()
-
-        self._file.seek(0)
 
     def __getstate__(self):
         state = dict(self.__dict__)
@@ -277,10 +277,12 @@ class FileSink:
             serialization (bytes or NumPy array): Data to write to the file.
 
         Writes data to the file at a specific location, calling the file-like
-        object's ``seek`` and ``write`` methods.
+        object's ``seek`` (if it is not already at ``location``) and ``write``
+        methods.
         """
         self._ensure()
-        self._file.seek(location)
+        if self._file.tell() != location:
+            self._file.seek(location)
         return self._write_all(serialization)
 
     def set_file_length(self, length: int):

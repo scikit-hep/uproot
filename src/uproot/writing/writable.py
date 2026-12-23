@@ -2393,15 +2393,9 @@ in file {source.file_path} in directory {source.path}"""
                 path = path[:-1]
             path = "/".join(path)
             if path not in new_dirs:
-                new_dirs[path] = 4
-            new_dirs[path] += (
-                uproot.reading._key_format_big.size
-                + 5
-                + len(old_key.fClassName)
-                + 5
-                + len(old_key.fName)
-                + 5
-                + len(old_key.fTitle)
+                new_dirs[path] = uproot.reading._directory_format_num_keys.size
+            new_dirs[path] += uproot.writing._cascade._key_num_bytes_upper_bound(
+                old_key.fName, old_key.fClassName, old_key.fTitle
             )
 
         for name, allocation in new_dirs.items():
@@ -2440,38 +2434,196 @@ in file {source.file_path} in directory {source.path}"""
             pairs (dict or pairs of str \u2192 writable data): Names and data to write.
             more_pairs (dict or pairs of str \u2192 writable data): More names and data to write.
 
-        Bulk-update function, like assignment, but it collects TStreamerInfo for a single
-        update.
+        Bulk-update function, like assignment, but faster for many objects: the
+        TStreamerInfo, the directories, the FreeSegments and the file header are
+        written once at the end of the call, instead of after every object.
+
+        If ``pairs`` is a dict (anything with a ``keys`` method), the lists of keys
+        of the directories that receive objects are sized once, up front. An iterable
+        of pairs, such as a generator, is consumed one item at a time.
+
+        If an exception is raised partway, the file is still valid and contains every
+        object written before the exception, along with their TStreamerInfo.
         """
         self._check_not_deleted()
-        streamers = []
-        if pairs is not None:
-            if hasattr(pairs, "keys"):
-                all_pairs = itertools.chain(
-                    ((k, pairs[k]) for k in pairs.keys()), more_pairs.items()
-                )
-            else:
-                all_pairs = itertools.chain(pairs, more_pairs.items())
-        else:
+        if self._file.sink.closed:
+            raise ValueError("cannot write data to a closed file")
+
+        if pairs is None:
             all_pairs = more_pairs.items()
+            known_keys = more_pairs.keys()
+        elif hasattr(pairs, "keys"):
+            all_pairs = itertools.chain(
+                ((k, pairs[k]) for k in pairs.keys()), more_pairs.items()
+            )
+            known_keys = itertools.chain(pairs.keys(), more_pairs.keys())
+        else:
+            all_pairs = itertools.chain(pairs, more_pairs.items())
+            known_keys = None
 
-        for k, v in all_pairs:
-            fullpath = k.strip("/").split("/")
-            path, name = fullpath[:-1], fullpath[-1]
+        batch = _PostponedUpdate(self, known_keys)
+        try:
+            batch.start()
+            for k, v in all_pairs:
+                directory, name = batch.directory_and_name(k)
+                uproot.writing.identify.add_to_directory(
+                    v,
+                    name,
+                    directory,
+                    batch.streamers,
+                    flush=False,
+                    streamer_pairs=batch.streamer_pairs,
+                )
+                batch.touch(directory)
+        finally:
+            batch.finish()
+            self._file._invalidate_tree_basket_seeks_cache()
 
-            if len(path) != 0:
-                self.mkdir(
-                    "/".join(path),
-                    initial_directory_bytes=self._file.initial_directory_bytes,
+
+class _PostponedUpdate:
+    """
+    Postpones the bookkeeping of one :ref:`uproot.writing.writable.WritableDirectory.update`
+    call: objects are written as they come, but the directories that receive them,
+    the TStreamerInfo, the FreeSegments and the file header are written once, in
+    :ref:`uproot.writing.writable._PostponedUpdate.finish`.
+
+    Invariants while the writes are postponed (between construction and ``finish``):
+
+    * Nothing may read directory state from the sink, because it is stale on disk.
+      Directories are resolved through the canonical
+      :doc:`uproot.writing.writable.WritableDirectory` handles (``_subdirs``), which
+      hold the current state. :ref:`uproot.writing.writable.WritableDirectory._subdir`
+      reads only directories that this batch hasn't touched, whose state on disk is
+      current. Other readers, such as ``_iter_all_keys``, must not be called here.
+    * ``update`` never creates TTrees: ``add_to_directory`` turns dicts of arrays and
+      awkward arrays into RNTuples, which write themselves (and their directory)
+      immediately, as they do outside a batch.
+    * ``replaces=`` is only used by TTree and RNTuple anchors, never here: every
+      object gets a new cycle.
+
+    A Python exception partway leaves a valid file, because ``finish`` runs in a
+    ``finally``. A process killed partway is not covered: the directories' lists of
+    keys on disk may be stale, and space released by moving them may already be
+    reused.
+    """
+
+    def __init__(self, top, known_keys):
+        self._top = top
+        self._file = top._file
+        self._sink = top._file.sink
+        self._directories = {(): top}
+        self._touched = {}
+        self.streamers = []
+        self.streamer_pairs = set()
+
+        # If the keys are known up front, the lists of keys of the directories that
+        # receive them are sized once: by path relative to top, the bytes of the
+        # objects' keys and the names of the subdirectories they will contain.
+        self._planned_bytes = {}
+        self._planned_subdirs = {}
+        if known_keys is not None:
+            for k in known_keys:
+                path, name = _split_update_key(k)
+                count, num_bytes = self._planned_bytes.get(path, (0, 0))
+                self._planned_bytes[path] = (
+                    count + 1,
+                    num_bytes
+                    + uproot.writing._cascade._key_num_bytes_upper_bound(name),
+                )
+                for i in range(len(path)):
+                    self._planned_subdirs.setdefault(path[:i], set()).add(path[i])
+
+    def start(self):
+        self._reserve((), self._top)
+
+    def _planned(self, path, data):
+        """
+        Returns the bytes of keys that the directory at ``path`` (with list of keys
+        ``data``, None if it is new) is expected to receive, or 0 if it receives
+        at most one key, in which case it is not sized up front, as for assignment.
+        """
+        count, out = self._planned_bytes.get(path, (0, 0))
+        for name in self._planned_subdirs.get(path, ()):
+            if data is None or not data.haskey(name):
+                count += 1
+                out += uproot.writing._cascade._key_num_bytes_upper_bound(
+                    name, "TDirectory", name
+                )
+        return out if count > 1 else 0
+
+    def _reserve(self, path, directory):
+        reserve = self._planned(path, directory._cascading.data)
+        if reserve > 0:
+            directory._cascading.reserve(reserve)
+            self.touch(directory)
+
+    def touch(self, directory):
+        self._touched[id(directory._cascading)] = directory._cascading
+
+    def directory_and_name(self, k):
+        path, name = _split_update_key(k)
+        return self._directory(path), name
+
+    def _directory(self, path):
+        out = self._directories.get(path)
+        if out is not None:
+            return out
+
+        parent = self._directory(path[:-1])
+        item = path[-1]
+
+        if item == "":
+            # empty path components (as in "a//b") are not valid directory names
+            out = parent[item]
+        else:
+            key = parent._cascading.data.get_key(item)
+            if key is None:
+                directory_bytes = max(
+                    self._file.initial_directory_bytes,
+                    uproot.reading._directory_format_num_keys.size
+                    + self._planned(path, None),
+                )
+                cascading = parent._cascading.add_directory(
+                    self._sink,
+                    item,
+                    directory_bytes,
+                    self._file.uuid_function(),
+                    flush=False,
+                )
+                out = WritableDirectory((*parent._path, item), self._file, cascading)
+                parent._subdirs[cascading.key.location] = out
+                self.touch(parent)
+                self.touch(out)
+
+            elif key.classname.string not in ("TDirectory", "TDirectoryFile"):
+                raise TypeError(
+                    f"""cannot make a directory named {item!r} because a {key.classname.string} already has that name
+in file {parent.file_path} in directory {parent.path}"""
                 )
 
-            directory = self
-            for item in path:
-                directory = directory[item]
+            else:
+                out = parent._subdir(key)
+                self._reserve(path, out)
 
-            uproot.writing.identify.add_to_directory(v, name, directory, streamers)
-        self._file._cascading.streamers.update_streamers(self._file.sink, streamers)
-        self._file._invalidate_tree_basket_seeks_cache()
+            if ";" in item:
+                # look it up the way assignment always has, cycle numbers and all
+                out = parent[item]
+
+        self._directories[path] = out
+        return out
+
+    def finish(self):
+        cascading = self._file._cascading
+        uproot.writing._cascade.write_postponed(
+            self._sink, self._touched.values(), cascading.streamers, self.streamers
+        )
+        self._sink.set_file_length(cascading.freesegments.fileheader.end)
+        self._sink.flush()
+
+
+def _split_update_key(k):
+    fullpath = k.strip("/").split("/")
+    return tuple(fullpath[:-1]), fullpath[-1]
 
 
 def _parse_name_cycle(where):
