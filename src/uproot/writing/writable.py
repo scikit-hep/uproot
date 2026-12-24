@@ -1254,17 +1254,20 @@ class WritableDirectory(MutableMapping):
             for i, item in enumerate(items):
                 if item != "":
                     if isinstance(step, WritableDirectory):
-                        if ":" in item and not step._cascading.data.haskey(item):
+                        name, cycle = _parse_name_cycle(item)
+                        if ":" in name and not step._cascading.data.haskey(name):
                             raise uproot.KeyInFileError(
                                 where,
                                 because="TTrees in writable files can't be indexed by TBranch name",
                                 file_path=self.file_path,
                             )
                         elif i == last_item and not isget:
-                            return step._del(*_parse_name_cycle(item))
+                            return step._del(name, cycle)
                         else:
                             last = step
-                            step = step[item]
+                            # step[item] would call this method again and recurse
+                            # forever if the name has a colon
+                            step = step._get(name, cycle)
 
                     elif isinstance(step, WritableTree):
                         raise uproot.KeyInFileError(

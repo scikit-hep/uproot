@@ -1958,14 +1958,15 @@ class ReadOnlyDirectory(Mapping):
     def __iter__(self):
         return self.iterkeys()
 
-    def _is_key_with_slash(self, where):
+    def _is_key_with_separator(self, where):
         """
         True if ``where`` is the name of a key in this directory that has a slash
-        (``/``) in it, which ROOT can write with ``obj.Write("a/b")``. If ``where``
-        has a cycle number (``;N``), the key must also have that cycle. Such a
-        name is looked up as it is, not as a path.
+        (``/``) or a colon (``:``) in it, which ROOT can write with
+        ``obj.Write("a/b")`` or ``obj.Write("a:b")``. If ``where`` has a cycle
+        number (``;N``), the key must also have that cycle. Such a name is looked
+        up as it is, not as a path.
         """
-        if "/" not in where:
+        if "/" not in where and ":" not in where:
             return False
         cycle = None
         if ";" in where:
@@ -1984,14 +1985,20 @@ class ReadOnlyDirectory(Mapping):
         return any(self._keys[index].fCycle == cycle for index in indices)
 
     def descent_into_path(self, where):
-        items = re.split("[:/]", where)
         step = last = self
-        start = 0
-        for item in items[:-1]:
-            if isinstance(step, ReadOnlyDirectory) and step._is_key_with_slash(
-                where[start:]
-            ):
-                return step, where[start:]
+        rest = where
+        while True:
+            item = re.split("[:/]", rest, maxsplit=1)[0]
+            if isinstance(step, ReadOnlyDirectory):
+                if step._is_key_with_separator(rest):
+                    return step, rest
+                # don't split a key name that contains a colon
+                name = rest.split("/", 1)[0]
+                if step._is_key_with_separator(name):
+                    item = name
+            if item == rest:
+                return step, item
+            rest = rest[len(item) + 1 :]
             if item != "":
                 if isinstance(step, ReadOnlyDirectory):
                     last = step
@@ -2003,8 +2010,6 @@ class ReadOnlyDirectory(Mapping):
                         keys=[key.fName for key in last._keys],
                         file_path=self._file.file_path,
                     )
-            start += len(item) + 1
-        return step, items[-1]
 
     def title_of(self, where, recursive=True):
         """
@@ -2109,8 +2114,14 @@ class ReadOnlyDirectory(Mapping):
         """
         where = uproot._util.ensure_str(where)
 
-        if "/" in where and not self._is_key_with_slash(where):
+        if "/" in where and not self._is_key_with_separator(where):
             step, last_item = self.descent_into_path(where)
+            if not isinstance(step, ReadOnlyDirectory):
+                raise uproot.KeyInFileError(
+                    where,
+                    because="only a TDirectory has TKeys",
+                    file_path=self._file.file_path,
+                )
             return step.key(last_item)
 
         if ";" in where:
@@ -2153,7 +2164,7 @@ class ReadOnlyDirectory(Mapping):
             for i, item in enumerate(items):
                 if isinstance(step, ReadOnlyDirectory):
                     rest = "/".join(items[i:])
-                    if step._is_key_with_slash(rest):
+                    if step._is_key_with_separator(rest):
                         return step.key(rest).get()
                 if item != "":
                     if isinstance(step, ReadOnlyDirectory):
@@ -2178,8 +2189,6 @@ class ReadOnlyDirectory(Mapping):
                                     keys=[key.fName for key in last._keys],
                                     file_path=self._file.file_path,
                                 )
-                        elif ":" in item and item in step:
-                            return self.key(where).get()
                         else:
                             last = step
                             step = step[item]
