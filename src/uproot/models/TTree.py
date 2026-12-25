@@ -900,7 +900,8 @@ class Model_ROOT_3a3a_TIOFeatures(uproot.model.Model):
                 f"""memberwise serialization of {type(self).__name__}
 in file {self.file.file_path}"""
             )
-        cursor.skip(4)
+        if self._instance_version == 0:
+            cursor.skip(4)
         self._members["fIOBits"] = cursor.field(chunk, _tiofeatures_format1, context)
 
 
