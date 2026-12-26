@@ -83,7 +83,11 @@ class FileSink:
                 is_path_like and not uproot._util.is_remote_url(urlpath_or_file_like)
             ) or uproot._util.is_local_path(urlpath_or_file_like):
                 fs = fsspec.filesystem("file", **storage_options)
-                path = fsspec.core.strip_protocol(urlpath_or_file_like)
+                # Normalize with the selected filesystem so a literal name
+                # such as data:output.root cannot select another protocol.
+                path = fsspec.core.strip_protocol(
+                    fs.unstrip_protocol(urlpath_or_file_like)
+                )
             else:
                 fs, path = fsspec.core.url_to_fs(
                     urlpath_or_file_like, **storage_options

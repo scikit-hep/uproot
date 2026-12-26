@@ -66,15 +66,27 @@ def test_literal_local_write_paths(
     sys.platform == "win32", reason="Colons are not valid in Windows filenames"
 )
 @pytest.mark.parametrize("mode", ["create", "recreate", "update"])
-def test_relative_path_with_protocol_name(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize(
+    ("destination", "filename"),
+    [
+        (Path("memory::output.root"), "memory::output.root"),
+        (Path("data::output.root"), "data::output.root"),
+        (Path("data:output.root"), "data:output.root"),
+        ("data:output.root", "data:output.root"),
+    ],
+)
+def test_relative_path_with_protocol_name(
+    tmp_path, monkeypatch, mode, destination, filename
+):
     monkeypatch.chdir(tmp_path)
-    path = Path("memory::output.root")
+    path = Path(filename)
     with path.open("w+b") as handle, uproot.recreate(handle) as output:
         output["old"] = "existing object"
     if mode == "create":
         path.unlink()
-    with getattr(uproot, mode)(path) as output:
+    with getattr(uproot, mode)(destination) as output:
         output["new"] = "local object"
+    assert list(tmp_path.iterdir()) == [tmp_path / filename]
     with path.open("rb") as handle, uproot.open(handle) as output:
         assert str(output["new"]) == "local object"
         assert ("old" in output) == (mode == "update")
