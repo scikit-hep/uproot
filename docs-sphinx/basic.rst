@@ -1093,6 +1093,20 @@ Here is an example using hist:
     >>> file["from_hist"]
     <TH1D (version 3) at 0x7f5fb6e78970>
 
+NumPy histograms have no place for uncertainties, so ROOT uses the square root of each bin's content as its error. If you already have bin contents and their uncertainties, for example from another program, put them in a hist (or boost-histogram) histogram with ``Weight`` storage by assigning a (value, variance) pair to each bin. The variance is the square of the uncertainty. Uproot writes the variances to the histogram's ``fSumw2``, so ROOT shows your uncertainties as the error bars.
+
+.. code-block:: python
+
+    >>> values = np.array([10.0, 25.0, 40.0, 30.0, 12.0])
+    >>> errors = np.array([3.0, 5.5, 7.0, 6.0, 4.0])
+    >>> h = hist.Hist.new.Reg(5, 0, 5, name="x").Weight()
+    >>> h[...] = np.stack([values, errors**2], axis=-1)
+    >>> file["from_values"] = h
+    >>> file["from_values"].errors()
+    array([3. , 5.5, 7. , 6. , 4. ])
+
+For other ways to set a histogram's contents, see `Setting the contents <https://hist.readthedocs.io/en/latest/user-guide/quickstart.html#setting-the-contents>`__ in the hist documentation and `Views <https://boost-histogram.readthedocs.io/en/latest/user-guide/histogram.html#views>`__ in the boost-histogram documentation.
+
 And here's an example using PyROOT:
 
 .. code-block:: python
@@ -1144,8 +1158,9 @@ As usual with a `MutableMapping <https://docs.python.org/3/library/collections.a
 .. code-block:: python
 
     >>> file.keys()
-    ['hist;1', 'subdir;1', 'subdir/hist;1', 'subdir/README;1', 'from_hist;1', 'from_pyroot;1']
+    ['hist;1', 'subdir;1', 'subdir/hist;1', 'subdir/README;1', 'from_hist;1', 'from_values;1', 'from_pyroot;1']
     >>> del file["from_pyroot"]
+    >>> del file["from_values"]
     >>> del file["from_hist"]
     >>> del file["hist"]
     >>> file.keys()
