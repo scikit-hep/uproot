@@ -63,3 +63,22 @@ master_doc = "index"
 
 exec(open("prepare_docstrings.py").read(), dict(globals()))
 exec(open("make_changelog.py").read(), dict(globals()))
+
+
+def exclude_private_pages(app):
+    # Sphinx still indexes Python objects on pages marked :nosearch:.
+    # Prune those pages before Sphinx serializes the HTML search index.
+    indexer = getattr(app.builder, "indexer", None)
+    if indexer is not None:
+        indexer.prune(
+            {
+                name
+                for name in app.env.all_docs
+                if "nosearch" not in app.env.metadata.get(name, {})
+            }
+        )
+    return []
+
+
+def setup(app):
+    app.connect("html-collect-pages", exclude_private_pages)
