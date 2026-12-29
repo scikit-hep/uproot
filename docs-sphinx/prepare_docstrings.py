@@ -89,7 +89,11 @@ toctree.write(""".. toctree::
 toctree2 = None
 
 
-def ensure(filename, content):
+def ensure(filename, title, content):
+    # Public exports such as uproot.dask can have private module names in the filename.
+    if "._" in title:
+        content = ":nosearch:\n\n" + content
+
     overwrite = not os.path.exists(filename)
     if not overwrite:
         overwrite = open(filename).read() != content
@@ -115,7 +119,7 @@ def handle_module(modulename, module):
 
 .. automodule:: {0}
 """.format(modulename, "=" * len(modulename))
-    ensure(modulename + ".rst", content)
+    ensure(modulename + ".rst", modulename, content)
     if toctree2 is None:
         toctree.write("    " + modulename + " (module) <" + modulename + ">\n")
     else:
@@ -264,7 +268,7 @@ Defined in {} on {}.
         "\n".join([text for index, line, text in sorted(methods.values())]),
     )
 
-    ensure(classname + ".rst", content)
+    ensure(classname + ".rst", title, content)
     if upfront or toctree2 is None:
         if classname not in common:
             toctree.write("    " + classname + "\n")
@@ -297,7 +301,7 @@ Defined in {} on {}.
 
 .. autofunction:: {}
 """.format(title, "=" * len(title), link, linelink, functionname)
-    ensure(functionname + ".rst", content)
+    ensure(functionname + ".rst", title, content)
     if upfront or toctree2 is None:
         if functionname not in common:
             toctree.write("    " + functionname + "\n")
