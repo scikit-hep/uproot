@@ -136,23 +136,24 @@ def _as_TGraph(
     if len(y.shape) != 1:
         raise ValueError(f"y has to be 1D, but is {len(y.shape)}D!")
 
+    # Compute the margin in double precision, as the range can overflow y's dtype.
     if minY is None:
-        new_minY = np.min(y)
+        new_minY = float(np.min(y))
     elif not isinstance(minY, numbers.Real):
         raise ValueError(
             f"uproot.as_TGraph minY has to be None or a number, not {type(minY)}"
         )
     else:
-        new_minY = minY
+        new_minY = float(minY)
 
     if maxY is None:
-        new_maxY = np.max(y)
+        new_maxY = float(np.max(y))
     elif not isinstance(maxY, numbers.Real):
         raise ValueError(
             f"uproot.as_TGraph maxY has to be None or a number, not {type(maxY)}"
         )
     else:
-        new_maxY = maxY
+        new_maxY = float(maxY)
 
     tGraph = uproot.models.TGraph.Model_TGraph_v4.empty()
 
