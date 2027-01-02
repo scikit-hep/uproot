@@ -4081,38 +4081,22 @@ class WritableNTuple:
         )
         self._cascading.sync(self._file.sink)
 
-        # _existing_field_records and _column_counts are updated directly from what
-        # we just wrote, without going back to disk for them specifically.
-        #
-        # footer.extension_field_record_frames is cumulative across every add_fields()
-        # call in this session (it's rewritten to disk in full each time, so it must
-        # hold every extension field ever added, not just the ones from this call).
-        # header._field_records is fixed at load time (the schema's fields before any
-        # add_fields call in this session). Recombining those two — rather than the
-        # already-updated `existing_field_records` from the start of this call, which
-        # itself already contains earlier extension fields — avoids double-counting
-        # every field added by a previous call.
-        self._cascading._existing_field_records = list(header._field_records) + list(
-            footer.extension_field_record_frames
-        )
         self._cascading._column_counts = numpy.append(
             self._cascading._column_counts, numpy.zeros(len(new_fields), dtype=int)
         )
-        # _existing_footer, _existing_page_list_envelopes, and _header._akform,
-        # by contrast, DO require a full read back from disk here: they need to
-        # be read-side model objects (Model_RNTuple_Footer, page-list envelopes),
-        # not the write-side NTuple_Footer/etc. objects already held in this
-        # method's local variables, and there's no cheaper way to produce those
-        # without re-implementing a write-to-read-model adapter. This makes every
-        # add_fields() call pay for re-parsing the whole footer and page-list
-        # state, scaling with how much has already been written -- a real but
-        # unoptimized cost, not a correctness issue.
+        # _existing_footer, _existing_page_list_envelopes, _existing_field_records,
+        # and _header._akform are refreshed from the re-parsed on-disk envelope.
+        # Refreshing _existing_field_records from existing_reload._ntuple.field_records
+        # (matching _load_ntuple_cascading) avoids double-counting prior extension
+        # fields that are already present in both header._field_records and
+        # footer.extension_field_record_frames after a reload.
         directory, _ntuple_key = self._existing_key()
         existing_reload = directory._read_ntuple_envelope(_ntuple_key)
         self._cascading._existing_footer = existing_reload._footer
         self._cascading._existing_page_list_envelopes = (
             existing_reload.page_list_envelopes
         )
+        self._cascading._existing_field_records = existing_reload._ntuple.field_records
         full_akform_reload, _ = existing_reload.to_akform()
         self._cascading._header._akform = full_akform_reload
 

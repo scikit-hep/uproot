@@ -484,6 +484,84 @@ def test_ntuple_multiple_add_fields_same_session(tmp_path):
         assert reader.GetNEntries() == 5
 
 
+def test_ntuple_multiple_add_fields_after_reopen_with_prior_extension(tmp_path):
+    """Repeated add_fields() calls after reopening an RNTuple with prior extensions."""
+    path = os.path.join(tmp_path, "test.root")
+    with uproot.recreate(path) as f:
+        f["mytuple"] = {"x": np.array([1, 2], dtype=np.int32)}
+        f["mytuple"].add_fields({"y": np.int32})
+
+    with uproot.update(path) as f:
+        nt = f["mytuple"]
+        nt.add_fields({"z": np.int32})
+        assert [fr.field_name for fr in nt._cascading._existing_field_records] == [
+            "x",
+            "y",
+            "z",
+        ]
+        nt.add_fields({"w": np.int32})
+        assert [fr.field_name for fr in nt._cascading._existing_field_records] == [
+            "x",
+            "y",
+            "z",
+            "w",
+        ]
+        nt.extend(
+            {
+                "x": np.array([3], dtype=np.int32),
+                "y": np.array([30], dtype=np.int32),
+                "z": np.array([300], dtype=np.int32),
+                "w": np.array([3000], dtype=np.int32),
+            }
+        )
+
+    with uproot.open(path) as f:
+        nt = f["mytuple"]
+        assert nt.keys() == ["x", "y", "z", "w"]
+        arrays = nt.arrays()
+        assert ak.all(arrays["x"] == np.array([1, 2, 3], dtype=np.int32))
+        assert ak.all(arrays["y"] == np.array([0, 0, 30], dtype=np.int32))
+        assert ak.all(arrays["z"] == np.array([0, 0, 300], dtype=np.int32))
+        assert ak.all(arrays["w"] == np.array([0, 0, 3000], dtype=np.int32))
+
+
+def test_ntuple_multiple_add_fields_after_extend_with_prior_extension(tmp_path):
+    """Repeated add_fields() after extend() reloads an RNTuple with prior extensions."""
+    path = os.path.join(tmp_path, "test.root")
+    with uproot.recreate(path) as f:
+        f["mytuple"] = {"x": np.array([1, 2], dtype=np.int32)}
+        nt = f["mytuple"]
+        nt.add_fields({"y": np.int32})
+        nt.extend(
+            {
+                "x": np.array([3], dtype=np.int32),
+                "y": np.array([30], dtype=np.int32),
+            }
+        )
+        nt.add_fields({"z": np.int32})
+        assert [fr.field_name for fr in nt._cascading._existing_field_records] == [
+            "x",
+            "y",
+            "z",
+        ]
+        nt.add_fields({"w": np.int32})
+        assert [fr.field_name for fr in nt._cascading._existing_field_records] == [
+            "x",
+            "y",
+            "z",
+            "w",
+        ]
+
+    with uproot.open(path) as f:
+        nt = f["mytuple"]
+        assert nt.keys() == ["x", "y", "z", "w"]
+        arrays = nt.arrays()
+        assert ak.all(arrays["x"] == np.array([1, 2, 3], dtype=np.int32))
+        assert ak.all(arrays["y"] == np.array([0, 0, 30], dtype=np.int32))
+        assert ak.all(arrays["z"] == np.array([0, 0, 0], dtype=np.int32))
+        assert ak.all(arrays["w"] == np.array([0, 0, 0], dtype=np.int32))
+
+
 def test_ntuple_extend_after_add_fields_column_order(tmp_path):
     """extend() after add_fields() must not scramble which data lands in which column.
 
